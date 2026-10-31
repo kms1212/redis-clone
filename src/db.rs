@@ -1,10 +1,6 @@
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// Every key and value. Bytes, not String: Redis strings are binary safe.
-pub(crate) type Store = HashMap<Vec<u8>, Vec<u8>>;
+use crate::store::Store;
 
 /// The keyspace shared by every connection: one store behind one lock.
 ///

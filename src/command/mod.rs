@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, sync::LazyLock, time::Instant};
 
-use crate::{db::Store, reply::Reply};
+use crate::{reply::Reply, store::Store};
 
 /// What every command module provides.
 trait CommandSpec: Sized {
@@ -131,7 +131,7 @@ pub(crate) fn reply_at(store: &mut Store, now: Instant, frame: &[&[u8]]) -> Repl
 /// Test helper for commands that do not touch the store.
 #[cfg(test)]
 pub(crate) fn reply_for(frame: &[&[u8]]) -> Reply {
-    reply_in(&mut Store::new(), frame)
+    reply_in(&mut Store::default(), frame)
 }
 
 #[cfg(test)]

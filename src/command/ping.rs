@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use super::{CommandSpec, wrong_args_reply};
-use crate::{db::Store, reply::Reply};
+use crate::{store::Store, reply::Reply};
 
 pub(crate) struct Ping {
     message: Option<Vec<u8>>,

@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use super::{CommandSpec, wrong_args_reply};
-use crate::{db::Store, reply::Reply};
+use crate::{store::Store, reply::Reply};
 
 pub(crate) struct Get {
     key: Vec<u8>,
@@ -22,7 +22,7 @@ impl CommandSpec for Get {
         match store.get(&self.key) {
             // A copy is unavoidable here: the store keeps its value, and the reply needs bytes
             // it owns, because the lock is released before the reply is written.
-            Some(value) => Reply::Bulk(value.clone()),
+            Some(value) => Reply::Bulk(value.to_vec()),
             None => Reply::Null,
         }
     }
@@ -30,11 +30,11 @@ impl CommandSpec for Get {
 
 #[cfg(test)]
 mod tests {
-    use crate::{command::reply_in, db::Store, reply::Reply};
+    use crate::{command::reply_in, store::Store, reply::Reply};
 
     #[test]
     fn get_returns_value_or_null() {
-        let mut store = Store::new();
+        let mut store = Store::default();
         assert_eq!(reply_in(&mut store, &[b"GET", b"k"]), Reply::Null);
         reply_in(&mut store, &[b"SET", b"k", b"v"]);
         assert_eq!(
@@ -51,7 +51,7 @@ mod tests {
 
     #[test]
     fn get_needs_exactly_one_key() {
-        let mut store = Store::new();
+        let mut store = Store::default();
         let wrong = Reply::Error(b"ERR wrong number of arguments for 'get' command".to_vec());
         assert_eq!(reply_in(&mut store, &[b"GET"]), wrong);
         assert_eq!(reply_in(&mut store, &[b"GET", b"a", b"b"]), wrong);

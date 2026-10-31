@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use super::{CommandSpec, wrong_args_reply};
-use crate::{db::Store, reply::Reply};
+use crate::{store::Store, reply::Reply};
 
 pub(crate) struct Exists {
     keys: Vec<Vec<u8>>,
@@ -20,7 +20,7 @@ impl CommandSpec for Exists {
     /// Replies with how many of the listed keys exist. Unlike DEL, a key listed twice counts
     /// twice.
     fn execute(self, store: &mut Store, _now: Instant) -> Reply {
-        let found = self.keys.iter().filter(|key| store.contains_key(*key)).count();
+        let found = self.keys.iter().filter(|key| store.contains(key)).count();
         // Fits: an array holds at most i32::MAX elements (see resp::read_array_len).
         Reply::Integer(found as i64)
     }
@@ -28,11 +28,11 @@ impl CommandSpec for Exists {
 
 #[cfg(test)]
 mod tests {
-    use crate::{command::reply_in, db::Store, reply::Reply};
+    use crate::{command::reply_in, store::Store, reply::Reply};
 
     #[test]
     fn exists_counts_duplicates_separately() {
-        let mut store = Store::new();
+        let mut store = Store::default();
         reply_in(&mut store, &[b"SET", b"c", b"3"]);
         assert_eq!(reply_in(&mut store, &[b"EXISTS", b"c"]), Reply::Integer(1));
         assert_eq!(
@@ -48,7 +48,7 @@ mod tests {
     #[test]
     fn exists_needs_a_key() {
         assert_eq!(
-            reply_in(&mut Store::new(), &[b"EXISTS"]),
+            reply_in(&mut Store::default(), &[b"EXISTS"]),
             Reply::Error(b"ERR wrong number of arguments for 'exists' command".to_vec())
         );
     }
