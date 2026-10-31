@@ -24,7 +24,7 @@ impl CommandSpec for Set {
 
     fn execute(self, store: &mut Store, _now: Instant) -> Reply {
         // Both are moved in: the bytes read from the socket become the stored value as is.
-        store.set(self.key, self.value);
+        store.set(self.key, self.value, None);
         Reply::Simple("OK")
     }
 }

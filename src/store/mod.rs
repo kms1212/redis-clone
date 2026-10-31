@@ -1,30 +1,181 @@
-use std::collections::HashMap;
+mod deadline;
 
-/// Every key and its value. Bytes, not String: Redis strings are binary safe.
+use std::{
+    collections::{BTreeSet, HashMap},
+    time::Instant,
+};
+
+pub(crate) use deadline::{Deadline, TimeUnit};
+
+/// What is stored under one key.
+struct Entry {
+    value: Vec<u8>,
+    deadline: Option<Deadline>,
+}
+
+/// Every key, its value, and when it expires. Bytes, not String: Redis strings are binary safe.
 ///
-/// Commands reach the data only through these methods, never through the map itself, so
-/// rules about keys live here rather than in every command.
+/// Commands reach the data only through these methods, never through the collections
+/// themselves, so rules about keys live here rather than in every command.
+///
+/// A key whose deadline has passed is treated as missing by every method that takes `now`,
+/// and is removed on the spot (lazy expiry).
 #[derive(Default)]
 pub(crate) struct Store {
-    entries: HashMap<Vec<u8>, Vec<u8>>,
+    entries: HashMap<Vec<u8>, Entry>,
+    /// Keys that have a deadline, earliest first, so expired keys can be found without
+    /// looking at the others. Holds `(d, k)` exactly when `entries[k].deadline == Some(d)`;
+    /// only `set`, `set_deadline`, and `remove_entry` change deadlines, and they keep this true.
+    deadlines: BTreeSet<(Deadline, Vec<u8>)>,
 }
 
 impl Store {
-    pub(crate) fn get(&self, key: &[u8]) -> Option<&[u8]> {
-        self.entries.get(key).map(Vec::as_slice)
+    pub(crate) fn get(&mut self, key: &[u8], now: Instant) -> Option<&[u8]> {
+        self.live_entry(key, now)
+            .map(|entry| entry.value.as_slice())
     }
 
-    pub(crate) fn contains(&self, key: &[u8]) -> bool {
-        self.entries.contains_key(key)
+    pub(crate) fn contains(&mut self, key: &[u8], now: Instant) -> bool {
+        self.live_entry(key, now).is_some()
     }
 
-    /// Replaces whatever was stored under `key`.
-    pub(crate) fn set(&mut self, key: Vec<u8>, value: Vec<u8>) {
-        self.entries.insert(key, value);
+    /// `None` if the key is missing; otherwise its deadline, `None` meaning it never expires.
+    pub(crate) fn deadline(&mut self, key: &[u8], now: Instant) -> Option<Option<Deadline>> {
+        self.live_entry(key, now).map(|entry| entry.deadline)
     }
 
-    /// Returns whether the key was there.
-    pub(crate) fn remove(&mut self, key: &[u8]) -> bool {
-        self.entries.remove(key).is_some()
+    /// Replaces whatever was stored under `key`, including its old deadline.
+    pub(crate) fn set(&mut self, key: Vec<u8>, value: Vec<u8>, deadline: Option<Deadline>) {
+        self.remove_entry(&key);
+        if let Some(deadline) = deadline {
+            // The index needs a copy of its own: each collection owns the keys it holds.
+            self.deadlines.insert((deadline, key.clone()));
+        }
+        self.entries.insert(key, Entry { value, deadline });
+    }
+
+    /// Changes the deadline of an existing key (`None` makes it permanent). A deadline that
+    /// has already passed removes the key at once. Returns the previous deadline, or `None`
+    /// if the key is missing, in which case nothing happens.
+    pub(crate) fn set_deadline(
+        &mut self,
+        key: &[u8],
+        deadline: Option<Deadline>,
+        now: Instant,
+    ) -> Option<Option<Deadline>> {
+        let previous = self.deadline(key, now)?;
+        if deadline.is_some_and(|deadline| deadline.is_passed(now)) {
+            self.remove_entry(key);
+            return Some(previous);
+        }
+        if let Some(previous) = previous {
+            self.deadlines.remove(&(previous, key.to_vec()));
+        }
+        if let Some(deadline) = deadline {
+            self.deadlines.insert((deadline, key.to_vec()));
+        }
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.deadline = deadline;
+        }
+        Some(previous)
+    }
+
+    /// Returns whether the key was there. An expired key was not.
+    pub(crate) fn remove(&mut self, key: &[u8], now: Instant) -> bool {
+        self.contains(key, now) && self.remove_entry(key).is_some()
+    }
+
+    /// The entry under `key`, unless it is missing or expired. An expired one is removed.
+    fn live_entry(&mut self, key: &[u8], now: Instant) -> Option<&Entry> {
+        let expired = self
+            .entries
+            .get(key)?
+            .deadline
+            .is_some_and(|deadline| deadline.is_passed(now));
+        if expired {
+            self.remove_entry(key);
+            return None;
+        }
+        self.entries.get(key)
+    }
+
+    /// Removes the key from both collections, whether or not it has expired.
+    fn remove_entry(&mut self, key: &[u8]) -> Option<Entry> {
+        // remove_entry hands back the stored key, so the index lookup needs no new copy.
+        let (key, entry) = self.entries.remove_entry(key)?;
+        if let Some(deadline) = entry.deadline {
+            self.deadlines.remove(&(deadline, key));
+        }
+        Some(entry)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn in_ten_seconds(now: Instant) -> Option<Deadline> {
+        Deadline::after(10, TimeUnit::Seconds, now)
+    }
+
+    #[test]
+    fn key_is_missing_once_its_deadline_passes() {
+        let now = Instant::now();
+        let mut store = Store::default();
+        store.set(b"k".to_vec(), b"v".to_vec(), in_ten_seconds(now));
+
+        let before = now + Duration::from_millis(9_999);
+        assert_eq!(store.get(b"k", before), Some(&b"v"[..]));
+
+        let after = now + Duration::from_secs(10);
+        assert_eq!(store.get(b"k", after), None);
+        assert!(!store.contains(b"k", after));
+        assert!(!store.remove(b"k", after));
+        assert_eq!(store.deadline(b"k", after), None);
+    }
+
+    #[test]
+    fn set_without_deadline_drops_the_old_one() {
+        let now = Instant::now();
+        let mut store = Store::default();
+        store.set(b"k".to_vec(), b"v1".to_vec(), in_ten_seconds(now));
+        store.set(b"k".to_vec(), b"v2".to_vec(), None);
+
+        let later = now + Duration::from_secs(60);
+        assert_eq!(store.get(b"k", later), Some(&b"v2"[..]));
+        assert_eq!(store.deadline(b"k", later), Some(None));
+    }
+
+    #[test]
+    fn set_deadline_returns_the_previous_one() {
+        let now = Instant::now();
+        let mut store = Store::default();
+        assert_eq!(store.set_deadline(b"k", in_ten_seconds(now), now), None);
+
+        store.set(b"k".to_vec(), b"v".to_vec(), None);
+        assert_eq!(
+            store.set_deadline(b"k", in_ten_seconds(now), now),
+            Some(None)
+        );
+        assert_eq!(
+            store.set_deadline(b"k", None, now),
+            Some(in_ten_seconds(now))
+        );
+        assert_eq!(
+            store.deadline(b"k", now + Duration::from_secs(60)),
+            Some(None)
+        );
+    }
+
+    #[test]
+    fn passed_deadline_removes_the_key_at_once() {
+        let now = Instant::now();
+        let mut store = Store::default();
+        store.set(b"k".to_vec(), b"v".to_vec(), None);
+        let past = Deadline::after(0, TimeUnit::Seconds, now);
+        assert_eq!(store.set_deadline(b"k", past, now), Some(None));
+        assert!(!store.contains(b"k", now));
     }
 }

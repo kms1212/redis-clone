@@ -27,9 +27,9 @@ pub(crate) struct Db {
 impl Db {
     /// Locks the store for one command.
     pub(crate) fn lock(&self) -> MutexGuard<'_, Store> {
-        // A panic while holding the lock "poisons" it. No production path panics, and a
-        // single HashMap operation cannot leave the map half-updated, so keep serving
-        // rather than failing every later command on every connection.
+        // A panic while holding the lock "poisons" it. No production path panics, so a
+        // poisoned lock would come from a bug in a test-only path; keep serving rather than
+        // failing every later command on every connection.
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

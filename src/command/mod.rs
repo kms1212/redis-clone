@@ -65,6 +65,9 @@ commands! {
     get::Get,
     del::Del,
     exists::Exists,
+    expire::Expire,
+    ttl::Ttl,
+    persist::Persist,
 }
 
 impl Command {
@@ -89,7 +92,23 @@ fn uppercase<'a>(name: &[u8], buffer: &'a mut [u8; MAX_NAME_LEN]) -> Option<&'a 
 
 /// Real Redis uses the same message for every command, with the lowercase command name.
 fn wrong_args_reply(name: &[u8]) -> Reply {
-    let mut message = b"ERR wrong number of arguments for '".to_vec();
+    command_error(b"ERR wrong number of arguments for ", name)
+}
+
+/// For any argument that must be a Redis integer (see `number::parse_integer`) and is not.
+fn not_integer_reply() -> Reply {
+    Reply::Error(b"ERR value is not an integer or out of range".to_vec())
+}
+
+/// For an expire time that is an integer but out of range for the command.
+fn invalid_expire_reply(name: &[u8]) -> Reply {
+    command_error(b"ERR invalid expire time in ", name)
+}
+
+/// `<prefix>'<name>' command`: how real Redis names the command in its error messages.
+fn command_error(prefix: &[u8], name: &[u8]) -> Reply {
+    let mut message = prefix.to_vec();
+    message.push(b'\'');
     message.extend(name.to_ascii_lowercase());
     message.extend_from_slice(b"' command");
     Reply::Error(message)

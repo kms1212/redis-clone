@@ -19,8 +19,8 @@ impl CommandSpec for Exists {
 
     /// Replies with how many of the listed keys exist. Unlike DEL, a key listed twice counts
     /// twice.
-    fn execute(self, store: &mut Store, _now: Instant) -> Reply {
-        let found = self.keys.iter().filter(|key| store.contains(key)).count();
+    fn execute(self, store: &mut Store, now: Instant) -> Reply {
+        let found = self.keys.iter().filter(|key| store.contains(key, now)).count();
         // Fits: an array holds at most i32::MAX elements (see resp::read_array_len).
         Reply::Integer(found as i64)
     }
