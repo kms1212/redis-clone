@@ -68,6 +68,8 @@ commands! {
     expire::Expire,
     ttl::Ttl,
     persist::Persist,
+    dbsize::DbSize,
+    flushall::FlushAll,
 }
 
 impl Command {

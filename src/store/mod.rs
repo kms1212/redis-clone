@@ -85,6 +85,16 @@ impl Store {
         self.contains(key, now) && self.remove_entry(key).is_some()
     }
 
+    /// Number of keys, counting expired ones not removed yet. Real Redis counts them too.
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.deadlines.clear();
+    }
+
     /// The entry under `key`, unless it is missing or expired. An expired one is removed.
     fn live_entry(&mut self, key: &[u8], now: Instant) -> Option<&Entry> {
         let expired = self
