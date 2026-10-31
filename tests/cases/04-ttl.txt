@@ -1,0 +1,100 @@
+# 세션 4: EXPIRE / TTL / PERSIST / SET 옵션 / DBSIZE / FLUSHALL
+# TTL은 남은 밀리초를 초로 반올림해서, EXPIRE 바로 다음 줄의 TTL은 정확히 같은 수가 나옵니다
+
+# TTL: 없는 키는 -2, TTL 없는 키는 -1
+TTL nokey
+SET k v
+TTL k
+
+# EXPIRE: 있는 키면 1, 없는 키면 0
+EXPIRE k 100
+TTL k
+EXPIRE nokey 100
+
+# PERSIST: TTL을 지우면 1, 지울 게 없으면 0
+PERSIST k
+TTL k
+PERSIST k
+PERSIST nokey
+
+# 0이나 음수로 EXPIRE 하면 바로 지워짐
+SET d v
+EXPIRE d 0
+EXISTS d
+SET d v
+EXPIRE d -1
+GET d
+
+# 시간이 지나면 없는 키 (읽을 때 지우는 lazy 만료)
+SET t v PX 100
+SLEEP 0.3
+GET t
+EXISTS t
+TTL t
+DEL t
+
+# 옵션 없는 SET은 기존 TTL을 지움
+SET k v EX 100
+SET k v2
+TTL k
+
+# EX / PX, 옵션 대소문자 무시, 같은 옵션을 두 번 쓰면 뒤가 이김
+SET k v EX 100
+TTL k
+SET k v px 100000
+TTL k
+SET k v EX 10 EX 20
+TTL k
+
+# NX는 없을 때만, XX는 있을 때만. 조건이 안 맞으면 Null
+SET nx v NX
+SET nx v2 NX
+GET nx
+SET xx v XX
+GET xx
+SET nx v3 XX
+GET nx
+SET nx v4 NX EX 10
+TTL nx
+
+# 만료된 키는 없는 키라서 NX가 성공
+SET e v PX 100
+SLEEP 0.3
+SET e v2 NX
+GET e
+
+# 에러: EXPIRE / TTL / PERSIST
+EXPIRE k abc
+EXPIRE k 10 foo
+EXPIRE k abc foo
+EXPIRE k 99999999999999999
+EXPIRE k
+TTL
+TTL a b
+PERSIST
+
+# 에러: SET 옵션. 옵션 문법을 숫자보다 먼저 봄
+SET k v EX 0
+SET k v EX -5
+SET k v PX 0
+SET k v EX abc
+SET k v EX 05
+SET k v EX 9223372036854775807
+SET k v EX
+SET k v EX 10 PX 10
+SET k v NX XX
+SET k v EX abc PX 1
+
+# DBSIZE: 만료된 키는 아무도 읽지 않아도 결국 빠짐 (active 만료)
+FLUSHALL
+SET a 1 PX 100
+SET b 2
+DBSIZE
+SLEEP 0.5
+DBSIZE
+
+# DBSIZE / FLUSHALL 에러, FLUSHALL 후 비어 있음
+DBSIZE x
+FLUSHALL foo
+FLUSHALL
+DBSIZE
