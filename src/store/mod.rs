@@ -24,8 +24,8 @@ struct Entry {
 pub(crate) struct Store {
     entries: HashMap<Vec<u8>, Entry>,
     /// Keys that have a deadline, earliest first, so expired keys can be found without
-    /// looking at the others. Holds `(d, k)` exactly when `entries[k].deadline == Some(d)`;
-    /// only `set`, `set_deadline`, and `remove_entry` change deadlines, and they keep this true.
+    /// looking at the others. Holds `(d, k)` exactly when `entries[k].deadline == Some(d)`.
+    /// Both fields are private, so only the methods below can break this, and each keeps it.
     deadlines: BTreeSet<(Deadline, Vec<u8>)>,
 }
 
@@ -68,6 +68,8 @@ impl Store {
             self.remove_entry(key);
             return Some(previous);
         }
+        // A BTreeSet lookup needs a whole `(Deadline, Vec<u8>)`, so the key is copied here
+        // (and once more for the new entry, which the index keeps).
         if let Some(previous) = previous {
             self.deadlines.remove(&(previous, key.to_vec()));
         }
