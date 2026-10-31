@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
 use crate::{
@@ -45,7 +47,7 @@ where
         let reply = match Command::parse(&name, args) {
             // The guard lives only inside this arm, so the lock is released before the reply
             // is written below.
-            Ok(command) => command.execute(&mut db.lock()),
+            Ok(command) => command.execute(&mut db.lock(), Instant::now()),
             Err(reply) => reply,
         };
         reader.get_mut().write_all(&reply.encode()).await?;

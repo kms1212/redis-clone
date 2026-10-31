@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use super::{CommandSpec, wrong_args_reply};
 use crate::{db::Store, reply::Reply};
 
@@ -17,7 +19,7 @@ impl CommandSpec for Exists {
 
     /// Replies with how many of the listed keys exist. Unlike DEL, a key listed twice counts
     /// twice.
-    fn execute(self, store: &mut Store) -> Reply {
+    fn execute(self, store: &mut Store, _now: Instant) -> Reply {
         let found = self.keys.iter().filter(|key| store.contains_key(*key)).count();
         // Fits: an array holds at most i32::MAX elements (see resp::read_array_len).
         Reply::Integer(found as i64)

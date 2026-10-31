@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use super::{CommandSpec, wrong_args_reply};
 use crate::{db::Store, reply::Reply};
 
@@ -17,7 +19,7 @@ impl CommandSpec for Del {
 
     /// Replies with how many keys were actually removed. A key listed twice counts once,
     /// because the second removal finds nothing.
-    fn execute(self, store: &mut Store) -> Reply {
+    fn execute(self, store: &mut Store, _now: Instant) -> Reply {
         let removed = self.keys.iter().filter(|key| store.remove(*key).is_some()).count();
         // Fits: an array holds at most i32::MAX elements (see resp::read_array_len).
         Reply::Integer(removed as i64)

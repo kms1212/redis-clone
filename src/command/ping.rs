@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use super::{CommandSpec, wrong_args_reply};
 use crate::{db::Store, reply::Reply};
 
@@ -17,7 +19,7 @@ impl CommandSpec for Ping {
         }
     }
 
-    fn execute(self, _store: &mut Store) -> Reply {
+    fn execute(self, _store: &mut Store, _now: Instant) -> Reply {
         match self.message {
             None => Reply::Simple("PONG"),
             Some(message) => Reply::Bulk(message),

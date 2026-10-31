@@ -1,7 +1,7 @@
 //! Command dispatch. This module looks commands up by name and runs them, but never looks
 //! at a command's arguments: each command module owns its own type, parsing, and execution.
 
-use std::{collections::HashMap, sync::LazyLock};
+use std::{collections::HashMap, sync::LazyLock, time::Instant};
 
 use crate::{db::Store, reply::Reply};
 
@@ -13,7 +13,10 @@ trait CommandSpec: Sized {
     /// reply to send back to the client.
     fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply>;
     /// Consumes the command so its arguments can move into the reply or the store.
-    fn execute(self, store: &mut Store) -> Reply;
+    ///
+    /// `now` is read once per command by the caller, so a command sees a single "now" from
+    /// start to finish (real Redis does the same) and tests can pass any time they like.
+    fn execute(self, store: &mut Store, now: Instant) -> Reply;
 }
 
 /// Parses into a `Command`: one entry per command in the lookup table.
@@ -46,9 +49,9 @@ macro_rules! commands {
         });
 
         impl Command {
-            pub(crate) fn execute(self, store: &mut Store) -> Reply {
+            pub(crate) fn execute(self, store: &mut Store, now: Instant) -> Reply {
                 match self {
-                    $(Self::$command(command) => command.execute(store),)+
+                    $(Self::$command(command) => command.execute(store, now),)+
                 }
             }
         }
@@ -112,9 +115,15 @@ fn unknown_command_reply(name: &[u8], args: &[Vec<u8>]) -> Reply {
 /// Test helper: runs one command against `store` and returns its reply.
 #[cfg(test)]
 pub(crate) fn reply_in(store: &mut Store, frame: &[&[u8]]) -> Reply {
+    reply_at(store, Instant::now(), frame)
+}
+
+/// Test helper: like `reply_in`, but the command runs as if the time were `now`.
+#[cfg(test)]
+pub(crate) fn reply_at(store: &mut Store, now: Instant, frame: &[&[u8]]) -> Reply {
     let args = frame[1..].iter().map(|arg| arg.to_vec()).collect();
     match Command::parse(frame[0], args) {
-        Ok(command) => command.execute(store),
+        Ok(command) => command.execute(store, now),
         Err(reply) => reply,
     }
 }

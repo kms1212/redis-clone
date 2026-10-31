@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use super::{CommandSpec, wrong_args_reply};
 use crate::{db::Store, reply::Reply};
 
@@ -20,7 +22,7 @@ impl CommandSpec for Set {
         }
     }
 
-    fn execute(self, store: &mut Store) -> Reply {
+    fn execute(self, store: &mut Store, _now: Instant) -> Reply {
         // Both are moved in: the bytes read from the socket become the stored value as is.
         store.insert(self.key, self.value);
         Reply::Simple("OK")

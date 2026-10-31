@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use super::{CommandSpec, wrong_args_reply};
 use crate::{db::Store, reply::Reply};
 
@@ -16,7 +18,7 @@ impl CommandSpec for Get {
         }
     }
 
-    fn execute(self, store: &mut Store) -> Reply {
+    fn execute(self, store: &mut Store, _now: Instant) -> Reply {
         match store.get(&self.key) {
             // A copy is unavoidable here: the store keeps its value, and the reply needs bytes
             // it owns, because the lock is released before the reply is written.
