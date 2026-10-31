@@ -1,9 +1,10 @@
 use std::time::{Duration, Instant};
 
-/// The unit an expire argument is written in. `EXPIRE` takes seconds.
+/// The unit an expire argument is written in: `EX` and `EXPIRE` take seconds, `PX` milliseconds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum TimeUnit {
     Seconds,
+    Milliseconds,
 }
 
 /// The moment a key stops existing. Every rule about "has this key expired?" lives here.
@@ -19,6 +20,7 @@ impl Deadline {
     pub(crate) fn after(amount: i64, unit: TimeUnit, now: Instant) -> Option<Self> {
         let millis = match unit {
             TimeUnit::Seconds => amount.checked_mul(1000)?,
+            TimeUnit::Milliseconds => amount,
         };
         // A negative amount does not fit in u64: that is the "already passed" case.
         let Ok(millis) = u64::try_from(millis) else {
@@ -46,7 +48,9 @@ mod tests {
     fn after_counts_in_the_given_unit() {
         let now = Instant::now();
         let ten_seconds = Deadline::after(10, TimeUnit::Seconds, now).unwrap();
+        let ten_millis = Deadline::after(10, TimeUnit::Milliseconds, now).unwrap();
         assert_eq!(ten_seconds.remaining(now), Duration::from_secs(10));
+        assert_eq!(ten_millis.remaining(now), Duration::from_millis(10));
     }
 
     #[test]
