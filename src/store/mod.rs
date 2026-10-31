@@ -95,6 +95,20 @@ impl Store {
         self.deadlines.clear();
     }
 
+    /// Removes every key whose deadline has passed (active expiry). Looks only at the front
+    /// of the index, so keys without a deadline, or with a later one, cost nothing.
+    pub(crate) fn remove_expired(&mut self, now: Instant) {
+        while self
+            .deadlines
+            .first()
+            .is_some_and(|(deadline, _)| deadline.is_passed(now))
+        {
+            if let Some((_, key)) = self.deadlines.pop_first() {
+                self.entries.remove(&key);
+            }
+        }
+    }
+
     /// The entry under `key`, unless it is missing or expired. An expired one is removed.
     fn live_entry(&mut self, key: &[u8], now: Instant) -> Option<&Entry> {
         let expired = self
@@ -177,6 +191,29 @@ mod tests {
             store.deadline(b"k", now + Duration::from_secs(60)),
             Some(None)
         );
+    }
+
+    #[test]
+    fn remove_expired_removes_only_keys_whose_deadline_passed() {
+        let now = Instant::now();
+        let mut store = Store::default();
+        store.set(b"soon".to_vec(), b"v".to_vec(), in_ten_seconds(now));
+        store.set(b"never".to_vec(), b"v".to_vec(), None);
+        store.set(
+            b"later".to_vec(),
+            b"v".to_vec(),
+            Deadline::after(60, TimeUnit::Seconds, now),
+        );
+        // Its old deadline must leave the index too, or the cycle would delete the new value.
+        store.set(b"overwritten".to_vec(), b"v".to_vec(), in_ten_seconds(now));
+        store.set(b"overwritten".to_vec(), b"v2".to_vec(), None);
+
+        store.remove_expired(now + Duration::from_secs(10));
+
+        assert_eq!(store.len(), 3);
+        let later = now + Duration::from_secs(10);
+        assert!(!store.contains(b"soon", later));
+        assert!(store.contains(b"overwritten", later));
     }
 
     #[test]

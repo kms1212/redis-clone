@@ -4,8 +4,4 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-tokio = { version = "1", features = ["rt", "macros", "net", "io-util"] }
-
-[dev-dependencies]
-# Only for `timeout` in tests, so a missing reply fails instead of hanging.
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time"] }

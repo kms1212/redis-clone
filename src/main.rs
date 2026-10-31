@@ -2,6 +2,7 @@ mod command;
 mod connection;
 mod db;
 mod error;
+mod expiry_cycle;
 mod number;
 mod reply;
 mod resp;
@@ -60,6 +61,7 @@ async fn main() -> Result<(), Error> {
     let config = Config::from_args()?;
     let listener = TcpListener::bind((config.bind, config.port)).await?;
     let db = Db::default();
+    tokio::spawn(expiry_cycle::run(db.clone()));
 
     loop {
         let (stream, peer) = match listener.accept().await {
