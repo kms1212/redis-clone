@@ -28,7 +28,9 @@ impl CommandSpec for IncrBy {
 /// Adds `delta` to the integer stored under `key` and replies with the result. A missing
 /// key counts as 0. Reading, adding, and writing all happen while the caller holds the lock,
 /// so two clients incrementing at once cannot lose an update.
-fn increment(store: &mut Store, key: Vec<u8>, delta: Integer, now: Instant) -> Reply {
+///
+/// INCR and DECR are INCRBY with a fixed delta and call this too, as in real Redis.
+pub(super) fn increment(store: &mut Store, key: Vec<u8>, delta: Integer, now: Instant) -> Reply {
     let current = match store.get(&key, now) {
         None => Integer::from(0),
         // The value is parsed into an owned Integer, which ends the borrow of `store`

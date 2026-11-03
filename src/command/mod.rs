@@ -71,6 +71,8 @@ commands! {
     dbsize::DbSize,
     flushall::FlushAll,
     incrby::IncrBy,
+    incr::Incr,
+    decr::Decr,
 }
 
 impl Command {
