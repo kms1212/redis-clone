@@ -32,6 +32,11 @@ impl Integer {
         self.0.checked_add(other.0).map(Self)
     }
 
+    /// `None` for i64::MIN, whose negation does not fit in 64 bits.
+    pub(crate) fn checked_neg(self) -> Option<Self> {
+        self.0.checked_neg().map(Self)
+    }
+
     /// The text form, which `parse` accepts back: a result stored by INCRBY stays a valid
     /// Redis integer for the next INCRBY.
     pub(crate) fn to_bytes(self) -> Vec<u8> {
@@ -77,6 +82,13 @@ mod tests {
         assert_eq!(max.checked_add(Integer(1)), None);
         assert_eq!(min.checked_add(Integer(-1)), None);
         assert_eq!(Integer(10).checked_add(min), Some(Integer(i64::MIN + 10)));
+    }
+
+    #[test]
+    fn checked_neg_refuses_only_the_minimum() {
+        assert_eq!(Integer(5).checked_neg(), Some(Integer(-5)));
+        assert_eq!(Integer(i64::MAX).checked_neg(), Some(Integer(-i64::MAX)));
+        assert_eq!(Integer(i64::MIN).checked_neg(), None);
     }
 
     #[test]

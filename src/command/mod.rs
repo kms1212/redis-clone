@@ -73,6 +73,7 @@ commands! {
     incrby::IncrBy,
     incr::Incr,
     decr::Decr,
+    decrby::DecrBy,
 }
 
 impl Command {
