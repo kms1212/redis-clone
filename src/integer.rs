@@ -1,5 +1,6 @@
 /// A Redis integer: a signed 64-bit number in the text form Redis accepts. Every place that
-/// reads a number from bytes goes through this type: RESP lengths and command arguments.
+/// reads a number from bytes goes through this type: RESP lengths, command arguments, and
+/// the stored values INCRBY adds to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Integer(i64);
 
@@ -25,6 +26,24 @@ impl Integer {
     pub(crate) fn get(self) -> i64 {
         self.0
     }
+
+    /// `None` when the sum does not fit in 64 bits.
+    pub(crate) fn checked_add(self, other: Self) -> Option<Self> {
+        self.0.checked_add(other.0).map(Self)
+    }
+
+    /// The text form, which `parse` accepts back: a result stored by INCRBY stays a valid
+    /// Redis integer for the next INCRBY.
+    pub(crate) fn to_bytes(self) -> Vec<u8> {
+        self.0.to_string().into_bytes()
+    }
+}
+
+/// Every i64 is a Redis integer; only text needs checking.
+impl From<i64> for Integer {
+    fn from(value: i64) -> Self {
+        Self(value)
+    }
 }
 
 #[cfg(test)]
@@ -48,5 +67,24 @@ mod tests {
         ] {
             assert_eq!(Integer::parse(input), None, "{}", input.escape_ascii());
         }
+    }
+
+    #[test]
+    fn checked_add_refuses_to_leave_64_bits() {
+        let max = Integer(i64::MAX);
+        let min = Integer(i64::MIN);
+        assert_eq!(max.checked_add(Integer(0)), Some(max));
+        assert_eq!(max.checked_add(Integer(1)), None);
+        assert_eq!(min.checked_add(Integer(-1)), None);
+        assert_eq!(Integer(10).checked_add(min), Some(Integer(i64::MIN + 10)));
+    }
+
+    #[test]
+    fn to_bytes_parses_back_to_the_same_integer() {
+        for value in [0, 7, -12, i64::MAX, i64::MIN] {
+            let bytes = Integer(value).to_bytes();
+            assert_eq!(Integer::parse(&bytes), Some(Integer(value)), "{value}");
+        }
+        assert_eq!(Integer(-9).to_bytes(), b"-9");
     }
 }

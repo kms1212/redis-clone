@@ -54,6 +54,25 @@ impl Store {
         self.entries.insert(key, Entry { value, deadline });
     }
 
+    /// Replaces the value of a live key but keeps its deadline, unlike `set`. A missing or
+    /// expired key is created without a deadline. This is how INCRBY writes its result.
+    pub(crate) fn set_keeping_deadline(&mut self, key: Vec<u8>, value: Vec<u8>, now: Instant) {
+        // `contains` also removes an expired key, so its old deadline cannot carry over.
+        if self.contains(&key, now) {
+            if let Some(entry) = self.entries.get_mut(&key) {
+                entry.value = value;
+            }
+        } else {
+            self.entries.insert(
+                key,
+                Entry {
+                    value,
+                    deadline: None,
+                },
+            );
+        }
+    }
+
     /// Changes the deadline of an existing key (`None` makes it permanent). A deadline that
     /// has already passed removes the key at once. Returns the previous deadline, or `None`
     /// if the key is missing, in which case nothing happens.
@@ -216,6 +235,26 @@ mod tests {
         let later = now + Duration::from_secs(10);
         assert!(!store.contains(b"soon", later));
         assert!(store.contains(b"overwritten", later));
+    }
+
+    #[test]
+    fn set_keeping_deadline_keeps_a_live_deadline_only() {
+        let now = Instant::now();
+        let mut store = Store::default();
+        store.set(b"live".to_vec(), b"1".to_vec(), in_ten_seconds(now));
+        store.set_keeping_deadline(b"live".to_vec(), b"2".to_vec(), now);
+        assert_eq!(store.get(b"live", now), Some(&b"2"[..]));
+        assert_eq!(store.deadline(b"live", now), Some(in_ten_seconds(now)));
+
+        let later = now + Duration::from_secs(10);
+        store.set_keeping_deadline(b"live".to_vec(), b"3".to_vec(), later);
+        assert_eq!(store.deadline(b"live", later), Some(None));
+        // The expired deadline left the index too, so the cycle does not delete the new value.
+        store.remove_expired(later);
+        assert_eq!(store.get(b"live", later), Some(&b"3"[..]));
+
+        store.set_keeping_deadline(b"new".to_vec(), b"1".to_vec(), now);
+        assert_eq!(store.deadline(b"new", now), Some(None));
     }
 
     #[test]

@@ -70,6 +70,7 @@ commands! {
     persist::Persist,
     dbsize::DbSize,
     flushall::FlushAll,
+    incrby::IncrBy,
 }
 
 impl Command {
