@@ -1,0 +1,96 @@
+# 세션 5: INCR / DECR / INCRBY / DECRBY
+
+# 없는 키는 0에서 시작. 결과는 문자열로 저장되어 GET으로도 보임
+INCR n
+INCR n
+DECR n
+INCRBY n 10
+INCRBY n -20
+DECRBY n 5
+DECRBY n -10
+GET n
+
+# SET으로 넣은 숫자 문자열도 더할 수 있음
+SET s 41
+INCR s
+GET s
+
+# 값이 Redis 정수가 아니면 에러 (앞의 0, +, 소수, 지수 표기, i64 범위 밖)
+SET bad abc
+INCR bad
+DECR bad
+INCRBY bad 1
+DECRBY bad 1
+SET bad 05
+INCR bad
+SET bad +1
+INCR bad
+SET bad -0
+INCR bad
+SET bad 1.5
+INCR bad
+SET bad 1e3
+INCR bad
+SET bad 99999999999999999999
+INCR bad
+GET bad
+
+# 증가값이 Redis 정수가 아니면 에러, 키는 생기지 않음
+INCRBY nokey abc
+INCRBY nokey 05
+INCRBY nokey 9223372036854775808
+DECRBY nokey abc
+EXISTS nokey
+
+# i64 넘침
+SET big 9223372036854775807
+INCR big
+INCRBY big 1
+INCRBY big 0
+DECRBY big -1
+SET small -9223372036854775808
+DECR small
+INCRBY small -1
+DECRBY small 1
+GET small
+
+# 경계값까지는 됨
+DEL e
+INCRBY e -9223372036854775808
+DECR e
+SET f 10
+INCRBY f -9223372036854775808
+DEL g
+DECRBY g 9223372036854775807
+DECRBY g 1
+
+# DECRBY의 i64 최솟값은 부호를 뒤집을 수 없어 값을 보기 전에 다른 문구로 거절
+DECRBY f -9223372036854775808
+DECRBY bad -9223372036854775808
+
+# INCR 계열은 TTL을 지우지 않음 (SET과 다름)
+SET t 5 EX 100
+INCR t
+TTL t
+SET w 1
+EXPIRE w 100
+INCRBY w 5
+DECR w
+DECRBY w 2
+TTL w
+
+# 만료된 키는 없는 키라서 0에서 시작하고 TTL도 없음
+SET x 5 PX 100
+SLEEP 0.3
+INCR x
+TTL x
+
+# 인자 개수
+INCR
+INCR a b
+DECR
+DECR a b
+INCRBY a
+INCRBY a 1 2
+DECRBY a
+DECRBY a 1 2
