@@ -2,7 +2,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 
 use crate::{
     error::{Error, ProtocolError},
-    number::parse_integer,
+    integer::Integer,
 };
 
 /// Real Redis rejects a multibulk count above this.
@@ -57,7 +57,8 @@ pub(crate) async fn read_array_len<R: AsyncBufRead + Unpin>(
         return Err(Error::InvalidRequest);
     };
 
-    let count = parse_integer(digits)
+    let count = Integer::parse(digits)
+        .map(Integer::get)
         .filter(|count| *count <= MAX_MULTIBULK_LENGTH)
         .ok_or(ProtocolError::InvalidMultibulkLength)?;
     // Real Redis silently skips a zero or negative count, so it becomes an empty command.
@@ -79,7 +80,8 @@ pub(crate) async fn read_bulk<R: AsyncBufRead + Unpin>(
         None => return Err(ProtocolError::ExpectedBulk(b'\r').into()),
     };
 
-    let length = parse_integer(digits)
+    let length = Integer::parse(digits)
+        .map(Integer::get)
         .and_then(|length| usize::try_from(length).ok())
         .filter(|length| *length <= limits.message_bytes)
         .ok_or(ProtocolError::InvalidBulkLength)?;

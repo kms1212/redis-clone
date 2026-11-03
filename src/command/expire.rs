@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use super::{CommandSpec, invalid_expire_reply, not_integer_reply, wrong_args_reply};
 use crate::{
-    number::parse_integer,
+    integer::Integer,
     reply::Reply,
     store::{Deadline, Store, TimeUnit},
 };
@@ -28,7 +28,7 @@ impl CommandSpec for Expire {
             message.extend(option);
             return Err(Reply::Error(message));
         }
-        let seconds = parse_integer(&seconds).ok_or_else(not_integer_reply)?;
+        let seconds = Integer::parse(&seconds).map(Integer::get).ok_or_else(not_integer_reply)?;
         Ok(Self { key, seconds })
     }
 

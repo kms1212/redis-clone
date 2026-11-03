@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use super::{CommandSpec, invalid_expire_reply, not_integer_reply, wrong_args_reply};
 use crate::{
-    number::parse_integer,
+    integer::Integer,
     reply::Reply,
     store::{Deadline, Store, TimeUnit},
 };
@@ -67,7 +67,7 @@ impl CommandSpec for Set {
         let expiry = match expiry {
             None => None,
             Some((unit, amount)) => {
-                let amount = parse_integer(&amount).ok_or_else(not_integer_reply)?;
+                let amount = Integer::parse(&amount).map(Integer::get).ok_or_else(not_integer_reply)?;
                 // Unlike EXPIRE, SET refuses a deadline that has already passed.
                 if amount <= 0 {
                     return Err(invalid_expire_reply(Self::NAME));

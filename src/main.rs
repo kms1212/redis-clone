@@ -3,7 +3,7 @@ mod connection;
 mod db;
 mod error;
 mod expiry_cycle;
-mod number;
+mod integer;
 mod reply;
 mod resp;
 mod store;

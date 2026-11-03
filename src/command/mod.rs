@@ -97,7 +97,7 @@ fn wrong_args_reply(name: &[u8]) -> Reply {
     command_error(b"ERR wrong number of arguments for ", name)
 }
 
-/// For any argument that must be a Redis integer (see `number::parse_integer`) and is not.
+/// For any argument that must be a Redis integer (see `Integer::parse`) and is not.
 fn not_integer_reply() -> Reply {
     Reply::Error(b"ERR value is not an integer or out of range".to_vec())
 }
