@@ -340,6 +340,27 @@ mod tests {
     }
 
     #[test]
+    fn update_list_removes_a_list_left_empty_from_both_collections() {
+        let now = Instant::now();
+        let mut store = Store::default();
+        store
+            .update_list(b"k".to_vec(), now, |list| {
+                list.push(End::Right, b"a".to_vec())
+            })
+            .unwrap();
+        store.set_deadline(b"k", in_ten_seconds(now), now);
+
+        let popped = store.update_list(b"k".to_vec(), now, |list| list.pop(End::Left));
+        assert_eq!(popped, Ok(Some(b"a".to_vec())));
+        assert_eq!(store.len(), 0);
+        // The deadline left the index too: a key made again under the same name must not
+        // be deleted by the expiry cycle when the old deadline passes.
+        store.set(b"k".to_vec(), string(b"v"), None);
+        store.remove_expired(now + Duration::from_secs(10));
+        assert!(store.contains(b"k", now + Duration::from_secs(10)));
+    }
+
+    #[test]
     fn update_list_refuses_another_type_without_running_the_update() {
         let now = Instant::now();
         let mut store = Store::default();

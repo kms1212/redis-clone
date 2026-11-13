@@ -23,6 +23,14 @@ impl List {
         }
     }
 
+    /// `None` when the list is empty.
+    pub(crate) fn pop(&mut self, end: End) -> Option<Vec<u8>> {
+        match end {
+            End::Left => self.0.pop_front(),
+            End::Right => self.0.pop_back(),
+        }
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.0.len()
     }
@@ -45,5 +53,18 @@ mod tests {
         list.push(End::Left, b"x".to_vec());
         assert_eq!(list.len(), 3);
         assert_eq!(list.0, [&b"x"[..], b"a", b"b"]);
+    }
+
+    #[test]
+    fn pop_takes_from_the_given_end_until_the_list_is_empty() {
+        let mut list = List::default();
+        for element in [b"a", b"b", b"c"] {
+            list.push(End::Right, element.to_vec());
+        }
+        assert_eq!(list.pop(End::Left), Some(b"a".to_vec()));
+        assert_eq!(list.pop(End::Right), Some(b"c".to_vec()));
+        assert_eq!(list.pop(End::Right), Some(b"b".to_vec()));
+        assert_eq!(list.pop(End::Left), None);
+        assert!(list.is_empty());
     }
 }

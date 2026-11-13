@@ -84,6 +84,8 @@ commands! {
     lpush::LPush,
     rpush::RPush,
     llen::LLen,
+    lpop::LPop,
+    rpop::RPop,
 }
 
 impl Command {
