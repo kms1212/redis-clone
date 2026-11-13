@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, sync::LazyLock, time::Instant};
 
-use crate::{reply::Reply, store::Store};
+use crate::{reply::Reply, store::Store, value::WrongType};
 
 /// What every command module provides.
 trait CommandSpec: Sized {
@@ -81,6 +81,8 @@ commands! {
     incr::Incr,
     decr::Decr,
     decrby::DecrBy,
+    lpush::LPush,
+    rpush::RPush,
 }
 
 impl Command {
@@ -111,6 +113,17 @@ fn wrong_args_reply(name: &[u8]) -> Reply {
 /// For any argument that must be a Redis integer (see `Integer::parse`) and is not.
 fn not_integer_reply() -> Reply {
     Reply::Error(b"ERR value is not an integer or out of range".to_vec())
+}
+
+/// What real Redis replies when a key holds another type than the command works on. Note
+/// the prefix: WRONGTYPE, not ERR.
+///
+/// Being a `From` impl is what lets a command write `value.as_list()?`: `?` calls
+/// `From::from` to turn the `WrongType` into the `Reply` that `execute` returns.
+impl From<WrongType> for Reply {
+    fn from(_: WrongType) -> Self {
+        Self::Error(b"WRONGTYPE Operation against a key holding the wrong kind of value".to_vec())
+    }
 }
 
 /// For an expire time that is an integer but out of range for the command.

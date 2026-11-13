@@ -1,19 +1,39 @@
 //! What a key can hold: one Rust type per Redis value type, each in its own file.
 
+mod list;
 mod string;
 
+pub(crate) use list::{End, List};
 pub(crate) use string::Str;
 
 /// The value stored under one key. Each variant is one Redis type.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Value {
     Str(Str),
+    List(List),
 }
 
+/// A command asked for one Redis type and the key holds another.
+#[derive(Debug, PartialEq)]
+pub(crate) struct WrongType;
+
+/// A command says which type it works on by calling one of these, and gets `WrongType`
+/// when the key holds something else. There is no way to the data that skips the check.
+///
+/// Every variant is listed in every `match`, with no `_` arm: adding a Redis type stops
+/// compiling here until each method says what to do with it.
 impl Value {
-    /// The string this value is.
-    pub(crate) fn as_str(&self) -> &Str {
-        let Self::Str(string) = self;
-        string
+    pub(crate) fn as_str(&self) -> Result<&Str, WrongType> {
+        match self {
+            Self::Str(string) => Ok(string),
+            Self::List(_) => Err(WrongType),
+        }
+    }
+
+    pub(crate) fn as_list_mut(&mut self) -> Result<&mut List, WrongType> {
+        match self {
+            Self::List(list) => Ok(list),
+            Self::Str(_) => Err(WrongType),
+        }
     }
 }

@@ -19,12 +19,12 @@ impl CommandSpec for Get {
     }
 
     fn execute(self, store: &mut Store, now: Instant) -> Result<Reply, Reply> {
-        Ok(match store.get(&self.key, now) {
-            // A copy is unavoidable here: the store keeps its value, and the reply needs bytes
-            // it owns, because the lock is released before the reply is written.
-            Some(value) => Reply::Bulk(value.as_str().as_bytes().to_vec()),
-            None => Reply::Null,
-        })
+        let Some(value) = store.get(&self.key, now) else {
+            return Ok(Reply::Null);
+        };
+        // A copy is unavoidable here: the store keeps its value, and the reply needs bytes
+        // it owns, because the lock is released before the reply is written.
+        Ok(Reply::Bulk(value.as_str()?.as_bytes().to_vec()))
     }
 }
 

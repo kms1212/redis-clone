@@ -7,7 +7,7 @@ use std::{
 
 pub(crate) use deadline::{Deadline, TimeUnit};
 
-use crate::value::Value;
+use crate::value::{List, Value, WrongType};
 
 /// What is stored under one key.
 struct Entry {
@@ -74,6 +74,43 @@ impl Store {
         }
     }
 
+    /// Runs `update` on the list under `key` and returns what it returns. This is the only
+    /// way to change a list, so two rules about list keys hold for every command:
+    /// - a missing or expired key starts as an empty list, without a deadline;
+    /// - a list left empty is removed. An empty list never stays in the store.
+    ///
+    /// A live list keeps its deadline. If the key holds another type, `update` does not run.
+    ///
+    /// `update` is a closure: the caller passes in the code to run on the list. `FnOnce`
+    /// means it is called at most once, so it may move values (the elements to push) out of
+    /// its surroundings. `R` is whatever that closure returns, chosen by each caller.
+    pub(crate) fn update_list<R>(
+        &mut self,
+        key: Vec<u8>,
+        now: Instant,
+        update: impl FnOnce(&mut List) -> R,
+    ) -> Result<R, WrongType> {
+        let Some(entry) = self.live_entry(&key, now) else {
+            let mut list = List::default();
+            let result = update(&mut list);
+            if !list.is_empty() {
+                let entry = Entry {
+                    value: Value::List(list),
+                    deadline: None,
+                };
+                self.entries.insert(key, entry);
+            }
+            return Ok(result);
+        };
+        let list = entry.value.as_list_mut()?;
+        let result = update(list);
+        // `list` borrows from `self`; it is last used here, so `self` is free again below.
+        if list.is_empty() {
+            self.remove_entry(&key);
+        }
+        Ok(result)
+    }
+
     /// Changes the deadline of an existing key (`None` makes it permanent). A deadline that
     /// has already passed removes the key at once. Returns the previous deadline, or `None`
     /// if the key is missing, in which case nothing happens.
@@ -132,7 +169,7 @@ impl Store {
     }
 
     /// The entry under `key`, unless it is missing or expired. An expired one is removed.
-    fn live_entry(&mut self, key: &[u8], now: Instant) -> Option<&Entry> {
+    fn live_entry(&mut self, key: &[u8], now: Instant) -> Option<&mut Entry> {
         let expired = self
             .entries
             .get(key)?
@@ -142,7 +179,7 @@ impl Store {
             self.remove_entry(key);
             return None;
         }
-        self.entries.get(key)
+        self.entries.get_mut(key)
     }
 
     /// Removes the key from both collections, whether or not it has expired.
@@ -161,7 +198,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::value::Str;
+    use crate::value::{End, Str};
 
     fn string(bytes: &[u8]) -> Value {
         Value::Str(Str::new(bytes.to_vec()))
@@ -261,6 +298,57 @@ mod tests {
 
         store.set_keeping_deadline(b"new".to_vec(), string(b"1"), now);
         assert_eq!(store.deadline(b"new", now), Some(None));
+    }
+
+    #[test]
+    fn update_list_creates_a_missing_key_only_if_the_list_ends_up_with_elements() {
+        let now = Instant::now();
+        let mut store = Store::default();
+        assert_eq!(
+            store.update_list(b"k".to_vec(), now, |list| list.len()),
+            Ok(0)
+        );
+        assert!(!store.contains(b"k", now));
+
+        let len = store.update_list(b"k".to_vec(), now, |list| {
+            list.push(End::Right, b"a".to_vec());
+            list.len()
+        });
+        assert_eq!(len, Ok(1));
+        assert_eq!(store.deadline(b"k", now), Some(None));
+    }
+
+    #[test]
+    fn update_list_keeps_a_live_deadline_and_restarts_an_expired_key() {
+        let now = Instant::now();
+        let mut store = Store::default();
+        let push = |list: &mut List| {
+            list.push(End::Right, b"a".to_vec());
+            list.len()
+        };
+        assert_eq!(store.update_list(b"k".to_vec(), now, push), Ok(1));
+        store.set_deadline(b"k", in_ten_seconds(now), now);
+        assert_eq!(store.update_list(b"k".to_vec(), now, push), Ok(2));
+        assert_eq!(store.deadline(b"k", now), Some(in_ten_seconds(now)));
+
+        let later = now + Duration::from_secs(10);
+        assert_eq!(store.update_list(b"k".to_vec(), later, push), Ok(1));
+        assert_eq!(store.deadline(b"k", later), Some(None));
+        // The expired deadline left the index too, so the cycle does not delete the new list.
+        store.remove_expired(later);
+        assert!(store.contains(b"k", later));
+    }
+
+    #[test]
+    fn update_list_refuses_another_type_without_running_the_update() {
+        let now = Instant::now();
+        let mut store = Store::default();
+        store.set(b"s".to_vec(), string(b"v"), None);
+        let mut ran = false;
+        let result = store.update_list(b"s".to_vec(), now, |_| ran = true);
+        assert_eq!(result, Err(WrongType));
+        assert!(!ran);
+        assert_eq!(store.get(b"s", now), Some(&string(b"v")));
     }
 
     #[test]
