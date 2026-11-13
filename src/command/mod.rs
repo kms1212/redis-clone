@@ -83,6 +83,7 @@ commands! {
     decrby::DecrBy,
     lpush::LPush,
     rpush::RPush,
+    llen::LLen,
 }
 
 impl Command {

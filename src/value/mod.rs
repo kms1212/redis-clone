@@ -30,6 +30,13 @@ impl Value {
         }
     }
 
+    pub(crate) fn as_list(&self) -> Result<&List, WrongType> {
+        match self {
+            Self::List(list) => Ok(list),
+            Self::Str(_) => Err(WrongType),
+        }
+    }
+
     pub(crate) fn as_list_mut(&mut self) -> Result<&mut List, WrongType> {
         match self {
             Self::List(list) => Ok(list),
