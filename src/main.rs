@@ -7,6 +7,7 @@ mod integer;
 mod reply;
 mod resp;
 mod store;
+mod value;
 
 use std::{env, net::IpAddr};
 

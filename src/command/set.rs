@@ -5,6 +5,7 @@ use crate::{
     integer::Integer,
     reply::Reply,
     store::{Deadline, Store, TimeUnit},
+    value::{Str, Value},
 };
 
 /// `SET key value [NX | XX] [EX seconds | PX milliseconds]`, options in any order and any
@@ -104,7 +105,7 @@ impl CommandSpec for Set {
         }
         // Both are moved in: the bytes read from the socket become the stored value as is.
         // Without EX / PX the deadline is None, which also drops any deadline the key had.
-        store.set(self.key, self.value, deadline);
+        store.set(self.key, Value::Str(Str::new(self.value)), deadline);
         Ok(Reply::Simple("OK"))
     }
 }

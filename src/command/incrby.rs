@@ -1,7 +1,12 @@
 use std::time::Instant;
 
 use super::{CommandSpec, not_integer_reply, wrong_args_reply};
-use crate::{integer::Integer, reply::Reply, store::Store};
+use crate::{
+    integer::Integer,
+    reply::Reply,
+    store::Store,
+    value::{Str, Value},
+};
 
 pub(crate) struct IncrBy {
     key: Vec<u8>,
@@ -40,12 +45,12 @@ pub(super) fn increment(
         None => Integer::from(0),
         // The value is parsed into an owned Integer, which ends the borrow of `store`
         // before the write below needs it again.
-        Some(value) => Integer::parse(value).ok_or_else(not_integer_reply)?,
+        Some(value) => Integer::parse(value.as_str().as_bytes()).ok_or_else(not_integer_reply)?,
     };
     let result = current
         .checked_add(delta)
         .ok_or_else(|| Reply::Error(b"ERR increment or decrement would overflow".to_vec()))?;
-    store.set_keeping_deadline(key, result.to_bytes(), now);
+    store.set_keeping_deadline(key, Value::Str(Str::new(result.to_bytes())), now);
     Ok(Reply::Integer(result.get()))
 }
 

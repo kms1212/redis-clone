@@ -7,13 +7,15 @@ use std::{
 
 pub(crate) use deadline::{Deadline, TimeUnit};
 
+use crate::value::Value;
+
 /// What is stored under one key.
 struct Entry {
-    value: Vec<u8>,
+    value: Value,
     deadline: Option<Deadline>,
 }
 
-/// Every key, its value, and when it expires. Bytes, not String: Redis strings are binary safe.
+/// Every key, its value, and when it expires.
 ///
 /// Commands reach the data only through these methods, never through the collections
 /// themselves, so rules about keys live here rather than in every command.
@@ -30,9 +32,8 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    pub(crate) fn get(&mut self, key: &[u8], now: Instant) -> Option<&[u8]> {
-        self.live_entry(key, now)
-            .map(|entry| entry.value.as_slice())
+    pub(crate) fn get(&mut self, key: &[u8], now: Instant) -> Option<&Value> {
+        self.live_entry(key, now).map(|entry| &entry.value)
     }
 
     pub(crate) fn contains(&mut self, key: &[u8], now: Instant) -> bool {
@@ -45,7 +46,7 @@ impl Store {
     }
 
     /// Replaces whatever was stored under `key`, including its old deadline.
-    pub(crate) fn set(&mut self, key: Vec<u8>, value: Vec<u8>, deadline: Option<Deadline>) {
+    pub(crate) fn set(&mut self, key: Vec<u8>, value: Value, deadline: Option<Deadline>) {
         self.remove_entry(&key);
         if let Some(deadline) = deadline {
             // The index needs a copy of its own: each collection owns the keys it holds.
@@ -56,7 +57,7 @@ impl Store {
 
     /// Replaces the value of a live key but keeps its deadline, unlike `set`. A missing or
     /// expired key is created without a deadline. This is how INCRBY writes its result.
-    pub(crate) fn set_keeping_deadline(&mut self, key: Vec<u8>, value: Vec<u8>, now: Instant) {
+    pub(crate) fn set_keeping_deadline(&mut self, key: Vec<u8>, value: Value, now: Instant) {
         // `contains` also removes an expired key, so its old deadline cannot carry over.
         if self.contains(&key, now) {
             if let Some(entry) = self.entries.get_mut(&key) {
@@ -160,6 +161,11 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::value::Str;
+
+    fn string(bytes: &[u8]) -> Value {
+        Value::Str(Str::new(bytes.to_vec()))
+    }
 
     fn in_ten_seconds(now: Instant) -> Option<Deadline> {
         Deadline::after(10, TimeUnit::Seconds, now)
@@ -169,10 +175,10 @@ mod tests {
     fn key_is_missing_once_its_deadline_passes() {
         let now = Instant::now();
         let mut store = Store::default();
-        store.set(b"k".to_vec(), b"v".to_vec(), in_ten_seconds(now));
+        store.set(b"k".to_vec(), string(b"v"), in_ten_seconds(now));
 
         let before = now + Duration::from_millis(9_999);
-        assert_eq!(store.get(b"k", before), Some(&b"v"[..]));
+        assert_eq!(store.get(b"k", before), Some(&string(b"v")));
 
         let after = now + Duration::from_secs(10);
         assert_eq!(store.get(b"k", after), None);
@@ -185,11 +191,11 @@ mod tests {
     fn set_without_deadline_drops_the_old_one() {
         let now = Instant::now();
         let mut store = Store::default();
-        store.set(b"k".to_vec(), b"v1".to_vec(), in_ten_seconds(now));
-        store.set(b"k".to_vec(), b"v2".to_vec(), None);
+        store.set(b"k".to_vec(), string(b"v1"), in_ten_seconds(now));
+        store.set(b"k".to_vec(), string(b"v2"), None);
 
         let later = now + Duration::from_secs(60);
-        assert_eq!(store.get(b"k", later), Some(&b"v2"[..]));
+        assert_eq!(store.get(b"k", later), Some(&string(b"v2")));
         assert_eq!(store.deadline(b"k", later), Some(None));
     }
 
@@ -199,7 +205,7 @@ mod tests {
         let mut store = Store::default();
         assert_eq!(store.set_deadline(b"k", in_ten_seconds(now), now), None);
 
-        store.set(b"k".to_vec(), b"v".to_vec(), None);
+        store.set(b"k".to_vec(), string(b"v"), None);
         assert_eq!(
             store.set_deadline(b"k", in_ten_seconds(now), now),
             Some(None)
@@ -218,16 +224,16 @@ mod tests {
     fn remove_expired_removes_only_keys_whose_deadline_passed() {
         let now = Instant::now();
         let mut store = Store::default();
-        store.set(b"soon".to_vec(), b"v".to_vec(), in_ten_seconds(now));
-        store.set(b"never".to_vec(), b"v".to_vec(), None);
+        store.set(b"soon".to_vec(), string(b"v"), in_ten_seconds(now));
+        store.set(b"never".to_vec(), string(b"v"), None);
         store.set(
             b"later".to_vec(),
-            b"v".to_vec(),
+            string(b"v"),
             Deadline::after(60, TimeUnit::Seconds, now),
         );
         // Its old deadline must leave the index too, or the cycle would delete the new value.
-        store.set(b"overwritten".to_vec(), b"v".to_vec(), in_ten_seconds(now));
-        store.set(b"overwritten".to_vec(), b"v2".to_vec(), None);
+        store.set(b"overwritten".to_vec(), string(b"v"), in_ten_seconds(now));
+        store.set(b"overwritten".to_vec(), string(b"v2"), None);
 
         store.remove_expired(now + Duration::from_secs(10));
 
@@ -241,19 +247,19 @@ mod tests {
     fn set_keeping_deadline_keeps_a_live_deadline_only() {
         let now = Instant::now();
         let mut store = Store::default();
-        store.set(b"live".to_vec(), b"1".to_vec(), in_ten_seconds(now));
-        store.set_keeping_deadline(b"live".to_vec(), b"2".to_vec(), now);
-        assert_eq!(store.get(b"live", now), Some(&b"2"[..]));
+        store.set(b"live".to_vec(), string(b"1"), in_ten_seconds(now));
+        store.set_keeping_deadline(b"live".to_vec(), string(b"2"), now);
+        assert_eq!(store.get(b"live", now), Some(&string(b"2")));
         assert_eq!(store.deadline(b"live", now), Some(in_ten_seconds(now)));
 
         let later = now + Duration::from_secs(10);
-        store.set_keeping_deadline(b"live".to_vec(), b"3".to_vec(), later);
+        store.set_keeping_deadline(b"live".to_vec(), string(b"3"), later);
         assert_eq!(store.deadline(b"live", later), Some(None));
         // The expired deadline left the index too, so the cycle does not delete the new value.
         store.remove_expired(later);
-        assert_eq!(store.get(b"live", later), Some(&b"3"[..]));
+        assert_eq!(store.get(b"live", later), Some(&string(b"3")));
 
-        store.set_keeping_deadline(b"new".to_vec(), b"1".to_vec(), now);
+        store.set_keeping_deadline(b"new".to_vec(), string(b"1"), now);
         assert_eq!(store.deadline(b"new", now), Some(None));
     }
 
@@ -261,7 +267,7 @@ mod tests {
     fn passed_deadline_removes_the_key_at_once() {
         let now = Instant::now();
         let mut store = Store::default();
-        store.set(b"k".to_vec(), b"v".to_vec(), None);
+        store.set(b"k".to_vec(), string(b"v"), None);
         let past = Deadline::after(0, TimeUnit::Seconds, now);
         assert_eq!(store.set_deadline(b"k", past, now), Some(None));
         assert!(!store.contains(b"k", now));
