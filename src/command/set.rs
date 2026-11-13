@@ -84,14 +84,14 @@ impl CommandSpec for Set {
     }
 
     /// Replies OK, or Null when NX / XX stops the write.
-    fn execute(self, store: &mut Store, now: Instant) -> Reply {
+    fn execute(self, store: &mut Store, now: Instant) -> Result<Reply, Reply> {
         // Checked before NX / XX, like real Redis: an out-of-range time is an error even
         // when the write would not happen anyway.
         let deadline = match self.expiry {
             None => None,
             Some((unit, amount)) => match Deadline::after(amount, unit, now) {
                 Some(deadline) => Some(deadline),
-                None => return invalid_expire_reply(Self::NAME),
+                None => return Err(invalid_expire_reply(Self::NAME)),
             },
         };
         let allowed = match self.condition {
@@ -100,12 +100,12 @@ impl CommandSpec for Set {
             Some(Condition::IfExists) => store.contains(&self.key, now),
         };
         if !allowed {
-            return Reply::Null;
+            return Ok(Reply::Null);
         }
         // Both are moved in: the bytes read from the socket become the stored value as is.
         // Without EX / PX the deadline is None, which also drops any deadline the key had.
         store.set(self.key, self.value, deadline);
-        Reply::Simple("OK")
+        Ok(Reply::Simple("OK"))
     }
 }
 

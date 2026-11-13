@@ -19,11 +19,11 @@ impl CommandSpec for Persist {
     }
 
     /// Replies 1 only if a deadline was actually removed.
-    fn execute(self, store: &mut Store, now: Instant) -> Reply {
-        match store.set_deadline(&self.key, None, now) {
+    fn execute(self, store: &mut Store, now: Instant) -> Result<Reply, Reply> {
+        Ok(match store.set_deadline(&self.key, None, now) {
             Some(Some(_)) => Reply::Integer(1),
             Some(None) | None => Reply::Integer(0),
-        }
+        })
     }
 }
 

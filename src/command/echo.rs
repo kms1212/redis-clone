@@ -19,8 +19,8 @@ impl CommandSpec for Echo {
         }
     }
 
-    fn execute(self, _store: &mut Store, _now: Instant) -> Reply {
-        Reply::Bulk(self.message)
+    fn execute(self, _store: &mut Store, _now: Instant) -> Result<Reply, Reply> {
+        Ok(Reply::Bulk(self.message))
     }
 }
 

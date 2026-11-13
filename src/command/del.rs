@@ -19,10 +19,10 @@ impl CommandSpec for Del {
 
     /// Replies with how many keys were actually removed. A key listed twice counts once,
     /// because the second removal finds nothing.
-    fn execute(self, store: &mut Store, now: Instant) -> Reply {
+    fn execute(self, store: &mut Store, now: Instant) -> Result<Reply, Reply> {
         let removed = self.keys.iter().filter(|key| store.remove(key, now)).count();
         // Fits: an array holds at most i32::MAX elements (see resp::read_array_len).
-        Reply::Integer(removed as i64)
+        Ok(Reply::Integer(removed as i64))
     }
 }
 

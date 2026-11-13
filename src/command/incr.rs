@@ -19,7 +19,7 @@ impl CommandSpec for Incr {
         }
     }
 
-    fn execute(self, store: &mut Store, now: Instant) -> Reply {
+    fn execute(self, store: &mut Store, now: Instant) -> Result<Reply, Reply> {
         increment(store, self.key, Integer::from(1), now)
     }
 }

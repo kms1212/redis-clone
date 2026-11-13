@@ -16,7 +16,10 @@ trait CommandSpec: Sized {
     ///
     /// `now` is read once per command by the caller, so a command sees a single "now" from
     /// start to finish (real Redis does the same) and tests can pass any time they like.
-    fn execute(self, store: &mut Store, now: Instant) -> Reply;
+    ///
+    /// `Err` holds the error reply to send back, as in `parse`, so a failing step can leave
+    /// with `?`. Either way the client gets exactly one reply.
+    fn execute(self, store: &mut Store, now: Instant) -> Result<Reply, Reply>;
 }
 
 /// Parses into a `Command`: one entry per command in the lookup table.
@@ -50,8 +53,12 @@ macro_rules! commands {
 
         impl Command {
             pub(crate) fn execute(self, store: &mut Store, now: Instant) -> Reply {
-                match self {
+                let result = match self {
                     $(Self::$command(command) => command.execute(store, now),)+
+                };
+                // Success or failure, what the client receives is a reply.
+                match result {
+                    Ok(reply) | Err(reply) => reply,
                 }
             }
         }

@@ -19,11 +19,11 @@ impl CommandSpec for Ping {
         }
     }
 
-    fn execute(self, _store: &mut Store, _now: Instant) -> Reply {
-        match self.message {
+    fn execute(self, _store: &mut Store, _now: Instant) -> Result<Reply, Reply> {
+        Ok(match self.message {
             None => Reply::Simple("PONG"),
             Some(message) => Reply::Bulk(message),
-        }
+        })
     }
 }
 

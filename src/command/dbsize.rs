@@ -16,9 +16,9 @@ impl CommandSpec for DbSize {
     }
 
     /// Counts expired keys that neither a read nor the expiry cycle has removed yet.
-    fn execute(self, store: &mut Store, _now: Instant) -> Reply {
+    fn execute(self, store: &mut Store, _now: Instant) -> Result<Reply, Reply> {
         // Fits: a HashMap cannot hold anywhere near i64::MAX entries.
-        Reply::Integer(store.len() as i64)
+        Ok(Reply::Integer(store.len() as i64))
     }
 }
 

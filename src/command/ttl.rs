@@ -19,8 +19,8 @@ impl CommandSpec for Ttl {
     }
 
     /// Seconds left, -1 for a key without a deadline, -2 for a missing key.
-    fn execute(self, store: &mut Store, now: Instant) -> Reply {
-        match store.deadline(&self.key, now) {
+    fn execute(self, store: &mut Store, now: Instant) -> Result<Reply, Reply> {
+        Ok(match store.deadline(&self.key, now) {
             None => Reply::Integer(-2),
             Some(None) => Reply::Integer(-1),
             Some(Some(deadline)) => {
@@ -30,7 +30,7 @@ impl CommandSpec for Ttl {
                 // Always fits: a deadline is at most i64::MAX milliseconds away.
                 Reply::Integer(i64::try_from(seconds).unwrap_or(i64::MAX))
             }
-        }
+        })
     }
 }
 

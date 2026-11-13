@@ -16,9 +16,9 @@ impl CommandSpec for FlushAll {
         Ok(Self)
     }
 
-    fn execute(self, store: &mut Store, _now: Instant) -> Reply {
+    fn execute(self, store: &mut Store, _now: Instant) -> Result<Reply, Reply> {
         store.clear();
-        Reply::Simple("OK")
+        Ok(Reply::Simple("OK"))
     }
 }
 

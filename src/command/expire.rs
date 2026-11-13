@@ -33,15 +33,15 @@ impl CommandSpec for Expire {
     }
 
     /// Replies 1 if the key exists, 0 if not. Zero or negative seconds delete the key.
-    fn execute(self, store: &mut Store, now: Instant) -> Reply {
+    fn execute(self, store: &mut Store, now: Instant) -> Result<Reply, Reply> {
         // Checked before looking the key up: a missing key still gets the range error.
         let Some(deadline) = Deadline::after(self.seconds, TimeUnit::Seconds, now) else {
-            return invalid_expire_reply(Self::NAME);
+            return Err(invalid_expire_reply(Self::NAME));
         };
-        match store.set_deadline(&self.key, Some(deadline), now) {
+        Ok(match store.set_deadline(&self.key, Some(deadline), now) {
             Some(_) => Reply::Integer(1),
             None => Reply::Integer(0),
-        }
+        })
     }
 }
 

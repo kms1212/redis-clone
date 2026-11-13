@@ -20,7 +20,7 @@ impl CommandSpec for IncrBy {
         Ok(Self { key, delta })
     }
 
-    fn execute(self, store: &mut Store, now: Instant) -> Reply {
+    fn execute(self, store: &mut Store, now: Instant) -> Result<Reply, Reply> {
         increment(store, self.key, self.delta, now)
     }
 }
@@ -30,21 +30,23 @@ impl CommandSpec for IncrBy {
 /// so two clients incrementing at once cannot lose an update.
 ///
 /// INCR, DECR, and DECRBY only decide the delta and call this too, as in real Redis.
-pub(super) fn increment(store: &mut Store, key: Vec<u8>, delta: Integer, now: Instant) -> Reply {
+pub(super) fn increment(
+    store: &mut Store,
+    key: Vec<u8>,
+    delta: Integer,
+    now: Instant,
+) -> Result<Reply, Reply> {
     let current = match store.get(&key, now) {
         None => Integer::from(0),
         // The value is parsed into an owned Integer, which ends the borrow of `store`
         // before the write below needs it again.
-        Some(value) => match Integer::parse(value) {
-            Some(current) => current,
-            None => return not_integer_reply(),
-        },
+        Some(value) => Integer::parse(value).ok_or_else(not_integer_reply)?,
     };
-    let Some(result) = current.checked_add(delta) else {
-        return Reply::Error(b"ERR increment or decrement would overflow".to_vec());
-    };
+    let result = current
+        .checked_add(delta)
+        .ok_or_else(|| Reply::Error(b"ERR increment or decrement would overflow".to_vec()))?;
     store.set_keeping_deadline(key, result.to_bytes(), now);
-    Reply::Integer(result.get())
+    Ok(Reply::Integer(result.get()))
 }
 
 #[cfg(test)]
