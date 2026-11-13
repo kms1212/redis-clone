@@ -11,6 +11,9 @@ pub(crate) enum Reply {
     Integer(i64),
     /// `$-1\r\n`, the "null bulk string" for a missing key. Not the same as an empty `Bulk`.
     Null,
+    /// `*2\r\n` followed by that many replies, each in its own encoding. Holds replies,
+    /// not bytes, so an array can mix types or contain other arrays.
+    Array(Vec<Reply>),
 }
 
 impl Reply {
@@ -40,6 +43,13 @@ impl Reply {
             }
             Self::Integer(number) => format!(":{number}\r\n").into_bytes(),
             Self::Null => b"$-1\r\n".to_vec(),
+            Self::Array(elements) => {
+                let mut out = format!("*{}\r\n", elements.len()).into_bytes();
+                for element in elements {
+                    out.extend(element.encode());
+                }
+                out
+            }
         }
     }
 }
@@ -69,6 +79,11 @@ mod tests {
         assert_eq!(Reply::Bulk(Vec::new()).encode(), b"$0\r\n\r\n");
         assert_eq!(Reply::Integer(2).encode(), b":2\r\n");
         assert_eq!(Reply::Null.encode(), b"$-1\r\n");
+        assert_eq!(Reply::Array(Vec::new()).encode(), b"*0\r\n");
+        assert_eq!(
+            Reply::Array(vec![Reply::Bulk(b"a".to_vec()), Reply::Integer(2)]).encode(),
+            b"*2\r\n$1\r\na\r\n:2\r\n"
+        );
         // Length is counted in bytes: two Hangul syllables are 6 bytes.
         assert_eq!(
             Reply::Bulk("\u{d55c}\u{ae00}".into()).encode(),

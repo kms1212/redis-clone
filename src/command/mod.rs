@@ -86,6 +86,7 @@ commands! {
     llen::LLen,
     lpop::LPop,
     rpop::RPop,
+    lrange::LRange,
 }
 
 impl Command {
