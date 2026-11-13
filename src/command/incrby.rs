@@ -43,9 +43,9 @@ pub(super) fn increment(
 ) -> Result<Reply, Reply> {
     let current = match store.get(&key, now) {
         None => Integer::from(0),
-        // The value is parsed into an owned Integer, which ends the borrow of `store`
-        // before the write below needs it again.
-        Some(value) => Integer::parse(value.as_str()?.as_bytes()).ok_or_else(not_integer_reply)?,
+        // The Integer is a value of its own, not a view into the store, which ends the
+        // borrow of `store` before the write below needs it again.
+        Some(value) => value.as_str()?.to_integer().ok_or_else(not_integer_reply)?,
     };
     let result = current
         .checked_add(delta)

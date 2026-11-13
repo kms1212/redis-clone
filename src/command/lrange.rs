@@ -42,8 +42,7 @@ impl CommandSpec for LRange {
         let elements = value
             .as_list()?
             .range(self.start, self.stop)
-            // The list keeps its elements, so the reply gets copies (same reason as GET).
-            .map(|element| Reply::Bulk(element.to_vec()))
+            .map(Reply::Bulk)
             .collect();
         Ok(Reply::Array(elements))
     }

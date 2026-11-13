@@ -35,8 +35,9 @@ impl List {
     /// a negative index counts from the end (-1 is the last element), and a range that
     /// reaches outside the list is cut down to the part inside it, never an error.
     ///
-    /// The elements are lent, not copied; the caller copies what it keeps.
-    pub(crate) fn range(&self, start: i64, stop: i64) -> impl Iterator<Item = &[u8]> {
+    /// Each element comes out as a copy, like every method that hands values out of a value
+    /// type (see `Str`): the list keeps its own, in whatever form it stores them.
+    pub(crate) fn range(&self, start: i64, stop: i64) -> impl Iterator<Item = Vec<u8>> {
         // Fits: a list cannot hold anywhere near i64::MAX elements.
         let len = self.0.len() as i64;
         // Cannot overflow: `len` is zero or more and `index` is negative.
@@ -50,7 +51,7 @@ impl List {
             // Both are now between 0 and len - 1, so they fit in usize.
             start as usize..stop as usize + 1
         };
-        self.0.range(inside).map(Vec::as_slice)
+        self.0.range(inside).cloned()
     }
 
     pub(crate) fn len(&self) -> usize {

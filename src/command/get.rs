@@ -22,9 +22,7 @@ impl CommandSpec for Get {
         let Some(value) = store.get(&self.key, now) else {
             return Ok(Reply::Null);
         };
-        // A copy is unavoidable here: the store keeps its value, and the reply needs bytes
-        // it owns, because the lock is released before the reply is written.
-        Ok(Reply::Bulk(value.as_str()?.as_bytes().to_vec()))
+        Ok(Reply::Bulk(value.as_str()?.to_bytes()))
     }
 }
 
