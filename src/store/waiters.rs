@@ -3,6 +3,8 @@ use std::{
     time::Instant,
 };
 
+use super::Deadline;
+
 use tokio::sync::oneshot;
 
 use crate::{
@@ -17,7 +19,7 @@ pub(crate) struct Wait {
     /// Which end of the list the client takes from.
     pub(crate) end: End,
     /// When to give up and reply with a null array. `None` waits forever.
-    pub(crate) deadline: Option<Instant>,
+    pub(crate) deadline: Option<Deadline>,
 }
 
 /// A waiting client: what it waits for, and where its reply goes.
@@ -38,7 +40,7 @@ pub(super) struct Waiters {
     /// Per key, the waiters in the order they arrived: the front one is served first.
     queues: HashMap<Vec<u8>, VecDeque<u64>>,
     /// Waiters that have a deadline, earliest first (the same idea as `Store::deadlines`).
-    deadlines: BTreeSet<(Instant, u64)>,
+    deadlines: BTreeSet<(Deadline, u64)>,
 }
 
 impl Waiters {
@@ -82,7 +84,7 @@ impl Waiters {
     /// Replies with a null array to every waiter whose deadline has passed.
     pub(super) fn time_out(&mut self, now: Instant) {
         while let Some(&(deadline, id)) = self.deadlines.first()
-            && deadline <= now
+            && deadline.is_passed(now)
         {
             if let Some(waiter) = self.remove(id) {
                 // Fails only if the client is gone too; then there is nobody to tell.
@@ -92,7 +94,7 @@ impl Waiters {
     }
 
     /// The earliest deadline of any waiter, so the store's owner knows when to wake up.
-    pub(super) fn next_deadline(&self) -> Option<Instant> {
+    pub(super) fn next_deadline(&self) -> Option<Deadline> {
         self.deadlines.first().map(|&(deadline, _)| deadline)
     }
 

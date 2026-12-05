@@ -141,7 +141,7 @@ impl Store {
     }
 
     /// When the earliest waiting client times out, if any has a deadline.
-    pub(crate) fn next_waiter_deadline(&self) -> Option<Instant> {
+    pub(crate) fn next_waiter_deadline(&self) -> Option<Deadline> {
         self.waiters.next_deadline()
     }
 
@@ -431,7 +431,7 @@ mod tests {
         store: &mut Store,
         keys: &[&[u8]],
         end: End,
-        deadline: Option<Instant>,
+        deadline: Option<Deadline>,
     ) -> oneshot::Receiver<Reply> {
         let (respond, reply) = oneshot::channel();
         let keys = keys.iter().map(|key| key.to_vec()).collect();
@@ -509,14 +509,14 @@ mod tests {
     #[test]
     fn a_waiter_times_out_with_a_null_array_at_its_deadline() {
         let now = Instant::now();
-        let deadline = now + Duration::from_secs(1);
+        let deadline = Deadline::after(1, TimeUnit::Seconds, now);
         let mut store = Store::default();
-        let mut reply = wait(&mut store, &[b"q"], End::Left, Some(deadline));
-        assert_eq!(store.next_waiter_deadline(), Some(deadline));
+        let mut reply = wait(&mut store, &[b"q"], End::Left, deadline);
+        assert_eq!(store.next_waiter_deadline(), deadline);
 
-        store.time_out_waiters(deadline - Duration::from_millis(1));
+        store.time_out_waiters(now + Duration::from_millis(999));
         assert_eq!(reply.try_recv(), Err(TryRecvError::Empty));
-        store.time_out_waiters(deadline);
+        store.time_out_waiters(now + Duration::from_secs(1));
         assert_eq!(reply.try_recv(), Ok(Reply::NullArray));
         assert_eq!(store.next_waiter_deadline(), None);
         // Timed out means no longer waiting: a later push is not taken.
@@ -527,8 +527,8 @@ mod tests {
     #[test]
     fn a_served_waiter_no_longer_times_out() {
         let mut store = Store::default();
-        let deadline = Instant::now() + Duration::from_secs(1);
-        let mut reply = wait(&mut store, &[b"q"], End::Left, Some(deadline));
+        let deadline = in_ten_seconds(Instant::now());
+        let mut reply = wait(&mut store, &[b"q"], End::Left, deadline);
         reply_in(&mut store, &[b"RPUSH", b"q", b"x"]);
         assert_eq!(reply.try_recv(), served(b"q", b"x"));
         assert_eq!(store.next_waiter_deadline(), None);
@@ -537,8 +537,8 @@ mod tests {
     #[test]
     fn departed_waiters_are_forgotten() {
         let mut store = Store::default();
-        let deadline = Instant::now() + Duration::from_secs(1);
-        drop(wait(&mut store, &[b"q"], End::Left, Some(deadline)));
+        let deadline = in_ten_seconds(Instant::now());
+        drop(wait(&mut store, &[b"q"], End::Left, deadline));
         store.remove_departed_waiters();
         assert_eq!(store.next_waiter_deadline(), None);
     }

@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::{
     BlockingSpec, Outcome,
@@ -9,8 +9,8 @@ use crate::{reply::Reply, store::Store, value::End};
 /// `BRPOP key [key ...] timeout`: BLPOP from the right end. Tested together with BLPOP.
 pub(crate) struct BRPop {
     keys: Vec<Vec<u8>>,
-    /// `None` waits forever.
-    timeout: Option<Duration>,
+    /// In milliseconds, positive. `None` waits forever.
+    timeout: Option<i64>,
 }
 
 impl BlockingSpec for BRPop {

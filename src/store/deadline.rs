@@ -7,7 +7,8 @@ pub(crate) enum TimeUnit {
     Milliseconds,
 }
 
-/// The moment a key stops existing. Every rule about "has this key expired?" lives here.
+/// The moment something runs out: a key's expiry (EXPIRE, SET EX) or a client's wait
+/// (BLPOP). Every rule about "has this moment passed?" lives here.
 ///
 /// `Ord` sorts deadlines earliest first, which is what lets the store keep them in a
 /// `BTreeSet` and find every expired key by looking only at the front.
@@ -32,6 +33,11 @@ impl Deadline {
     /// Reaching the deadline exactly counts as passed.
     pub(crate) fn is_passed(self, now: Instant) -> bool {
         self.0 <= now
+    }
+
+    /// The moment itself, for a timer that sleeps until it.
+    pub(crate) fn instant(self) -> Instant {
+        self.0
     }
 
     /// Time left until the deadline, zero once it has passed.

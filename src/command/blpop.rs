@@ -1,17 +1,17 @@
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use super::{BlockingSpec, Outcome, wrong_args_reply};
 use crate::{
     reply::Reply,
-    store::{Store, Wait},
+    store::{Deadline, Store, TimeUnit, Wait},
     value::End,
 };
 
 /// `BLPOP key [key ...] timeout`
 pub(crate) struct BLPop {
     keys: Vec<Vec<u8>>,
-    /// `None` waits forever.
-    timeout: Option<Duration>,
+    /// In milliseconds, positive. `None` waits forever.
+    timeout: Option<i64>,
 }
 
 impl BlockingSpec for BLPop {
@@ -32,7 +32,7 @@ impl BlockingSpec for BLPop {
 pub(super) fn parse_blocking_pop(
     mut args: Vec<Vec<u8>>,
     name: &[u8],
-) -> Result<(Vec<Vec<u8>>, Option<Duration>), Reply> {
+) -> Result<(Vec<Vec<u8>>, Option<i64>), Reply> {
     let timeout = match args.pop() {
         Some(timeout) if !args.is_empty() => timeout,
         _ => return Err(wrong_args_reply(name)),
@@ -49,7 +49,7 @@ pub(super) fn parse_blocking_pop(
 pub(super) fn blocking_pop(
     store: &mut Store,
     mut keys: Vec<Vec<u8>>,
-    timeout: Option<Duration>,
+    timeout: Option<i64>,
     end: End,
     now: Instant,
 ) -> Result<Outcome, Reply> {
@@ -63,7 +63,8 @@ pub(super) fn blocking_pop(
     }
     let Some(index) = ready else {
         // A timeout too far ahead for `Instant` to hold is as good as waiting forever.
-        let deadline = timeout.and_then(|timeout| now.checked_add(timeout));
+        let deadline =
+            timeout.and_then(|millis| Deadline::after(millis, TimeUnit::Milliseconds, now));
         return Ok(Outcome::Wait(Wait {
             keys,
             end,
@@ -82,7 +83,7 @@ pub(super) fn blocking_pop(
 
 /// Reads a timeout in seconds the way Redis does: a float, rounded up to whole
 /// milliseconds, where 0 means "wait forever".
-fn parse_timeout(bytes: &[u8]) -> Result<Option<Duration>, Reply> {
+fn parse_timeout(bytes: &[u8]) -> Result<Option<i64>, Reply> {
     let seconds =
         parse_float(bytes).ok_or_else(|| timeout_error("timeout is not a float or out of range"))?;
     let millis = seconds * 1000.0;
@@ -105,8 +106,7 @@ fn parse_timeout(bytes: &[u8]) -> Result<Option<Duration>, Reply> {
     if millis > i64::MAX - since_1970 {
         return Err(timeout_error("timeout is out of range"));
     }
-    // Fits: `millis` is positive here.
-    Ok(Some(Duration::from_millis(millis as u64)))
+    Ok(Some(millis))
 }
 
 fn timeout_error(message: &str) -> Reply {
@@ -224,8 +224,8 @@ mod tests {
     #[test]
     fn timeout_is_rounded_up_to_milliseconds_and_zero_waits_forever() {
         assert_eq!(parse_timeout(b"0"), Ok(None));
-        assert_eq!(parse_timeout(b"0.0001"), Ok(Some(Duration::from_millis(1))));
-        assert_eq!(parse_timeout(b"1.5"), Ok(Some(Duration::from_millis(1500))));
+        assert_eq!(parse_timeout(b"0.0001"), Ok(Some(1)));
+        assert_eq!(parse_timeout(b"1.5"), Ok(Some(1500)));
         // Rounds up to -0, which is 0.
         assert_eq!(parse_timeout(b"-0.0001"), Ok(None));
     }

@@ -10,7 +10,7 @@ use crate::{
     command::{Command, Outcome},
     error::Error,
     reply::Reply,
-    store::Store,
+    store::{Deadline, Store},
 };
 
 /// How many requests may wait for the store before senders have to wait too. Each connection
@@ -96,7 +96,7 @@ async fn run(mut requests: mpsc::Receiver<Request>) {
             }
             // `if` turns this branch off while nobody waits with a timeout. Without a
             // deadline there is nothing to sleep until, hence the placeholder `now`.
-            _ = sleep_until(next_timeout.unwrap_or_else(Instant::now).into()), if next_timeout.is_some() => {
+            _ = sleep_until(next_timeout.map_or_else(Instant::now, Deadline::instant).into()), if next_timeout.is_some() => {
                 store.time_out_waiters(Instant::now());
             }
         }
