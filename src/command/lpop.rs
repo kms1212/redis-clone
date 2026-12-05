@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, wrong_args_reply};
+use super::{CommandSpec, one_arg};
 use crate::{reply::Reply, store::Store, value::End};
 
 /// `LPOP key`. The optional count argument of real Redis is not implemented.
@@ -12,21 +12,12 @@ impl CommandSpec for LPop {
     const NAME: &'static [u8] = b"LPOP";
 
     fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
-        let key = parse_pop(args, Self::NAME)?;
+        let key = one_arg(args, Self::NAME)?;
         Ok(Self { key })
     }
 
     fn execute(self, store: &mut Store, now: Instant) -> Result<Reply, Reply> {
         pop(store, self.key, End::Left, now)
-    }
-}
-
-/// The single key LPOP / RPOP take.
-pub(super) fn parse_pop(args: Vec<Vec<u8>>, name: &[u8]) -> Result<Vec<u8>, Reply> {
-    let mut args = args.into_iter();
-    match (args.next(), args.next()) {
-        (Some(key), None) => Ok(key),
-        _ => Err(wrong_args_reply(name)),
     }
 }
 

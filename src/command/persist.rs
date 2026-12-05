@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, wrong_args_reply};
+use super::{CommandSpec, one_arg};
 use crate::{reply::Reply, store::Store};
 
 pub(crate) struct Persist {
@@ -11,11 +11,8 @@ impl CommandSpec for Persist {
     const NAME: &'static [u8] = b"PERSIST";
 
     fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
-        let mut args = args.into_iter();
-        match (args.next(), args.next()) {
-            (Some(key), None) => Ok(Self { key }),
-            _ => Err(wrong_args_reply(Self::NAME)),
-        }
+        let key = one_arg(args, Self::NAME)?;
+        Ok(Self { key })
     }
 
     /// Replies 1 only if a deadline was actually removed.

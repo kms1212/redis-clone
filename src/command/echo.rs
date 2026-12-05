@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, wrong_args_reply};
+use super::{CommandSpec, one_arg};
 use crate::{store::Store, reply::Reply};
 
 /// ECHO takes exactly one argument.
@@ -12,11 +12,8 @@ impl CommandSpec for Echo {
     const NAME: &'static [u8] = b"ECHO";
 
     fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
-        let mut args = args.into_iter();
-        match (args.next(), args.next()) {
-            (Some(message), None) => Ok(Self { message }),
-            _ => Err(wrong_args_reply(Self::NAME)),
-        }
+        let message = one_arg(args, Self::NAME)?;
+        Ok(Self { message })
     }
 
     fn execute(self, _store: &mut Store, _now: Instant) -> Result<Reply, Reply> {

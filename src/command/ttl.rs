@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, wrong_args_reply};
+use super::{CommandSpec, one_arg};
 use crate::{reply::Reply, store::Store};
 
 pub(crate) struct Ttl {
@@ -11,11 +11,8 @@ impl CommandSpec for Ttl {
     const NAME: &'static [u8] = b"TTL";
 
     fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
-        let mut args = args.into_iter();
-        match (args.next(), args.next()) {
-            (Some(key), None) => Ok(Self { key }),
-            _ => Err(wrong_args_reply(Self::NAME)),
-        }
+        let key = one_arg(args, Self::NAME)?;
+        Ok(Self { key })
     }
 
     /// Seconds left, -1 for a key without a deadline, -2 for a missing key.

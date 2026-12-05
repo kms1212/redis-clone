@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, incrby::increment, wrong_args_reply};
+use super::{CommandSpec, incrby::increment, one_arg};
 use crate::{integer::Integer, reply::Reply, store::Store};
 
 /// `INCR key`: INCRBY with an increment of 1.
@@ -12,11 +12,8 @@ impl CommandSpec for Incr {
     const NAME: &'static [u8] = b"INCR";
 
     fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
-        let mut args = args.into_iter();
-        match (args.next(), args.next()) {
-            (Some(key), None) => Ok(Self { key }),
-            _ => Err(wrong_args_reply(Self::NAME)),
-        }
+        let key = one_arg(args, Self::NAME)?;
+        Ok(Self { key })
     }
 
     fn execute(self, store: &mut Store, now: Instant) -> Result<Reply, Reply> {

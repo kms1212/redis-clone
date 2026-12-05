@@ -1,9 +1,6 @@
 use std::time::Instant;
 
-use super::{
-    CommandSpec,
-    lpop::{parse_pop, pop},
-};
+use super::{CommandSpec, lpop::pop, one_arg};
 use crate::{reply::Reply, store::Store, value::End};
 
 /// `RPOP key`. The optional count argument of real Redis is not implemented.
@@ -15,7 +12,7 @@ impl CommandSpec for RPop {
     const NAME: &'static [u8] = b"RPOP";
 
     fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
-        let key = parse_pop(args, Self::NAME)?;
+        let key = one_arg(args, Self::NAME)?;
         Ok(Self { key })
     }
 

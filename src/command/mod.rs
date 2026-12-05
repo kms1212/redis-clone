@@ -160,6 +160,15 @@ fn wrong_args_reply(name: &[u8]) -> Reply {
     command_error(b"ERR wrong number of arguments for ", name)
 }
 
+/// The argument of a command that takes exactly one (a key, or ECHO's message).
+fn one_arg(args: Vec<Vec<u8>>, name: &[u8]) -> Result<Vec<u8>, Reply> {
+    let mut args = args.into_iter();
+    match (args.next(), args.next()) {
+        (Some(arg), None) => Ok(arg),
+        _ => Err(wrong_args_reply(name)),
+    }
+}
+
 /// For any argument that must be a Redis integer (see `Integer::parse`) and is not.
 fn not_integer_reply() -> Reply {
     Reply::Error(b"ERR value is not an integer or out of range".to_vec())
