@@ -9,6 +9,8 @@ use crate::{
     value::WrongType,
 };
 
+pub(crate) use blpop::time_out_waiters;
+
 /// What running a command leads to.
 pub(crate) enum Outcome {
     /// A reply to send back right away. Every command but BLPOP / BRPOP ends here.
@@ -92,6 +94,9 @@ macro_rules! commands {
                     $(Self::$command(command) => command.execute(store, now).map(Outcome::Reply),)+
                     $(Self::$blocking(command) => command.execute(store, now),)+
                 };
+                // Clients waiting on a key that this command gave a list take their elements
+                // now that it is done.
+                blpop::serve_waiters(store, now);
                 // Success or failure, an error reply is still a reply.
                 match result {
                     Ok(outcome) => outcome,

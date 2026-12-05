@@ -7,10 +7,7 @@ use super::Deadline;
 
 use tokio::sync::oneshot;
 
-use crate::{
-    reply::Reply,
-    value::{End, List},
-};
+use crate::{reply::Reply, value::End};
 
 /// A client asking to be kept waiting until one of `keys` holds a list (BLPOP / BRPOP).
 pub(crate) struct Wait {
@@ -18,14 +15,18 @@ pub(crate) struct Wait {
     pub(crate) keys: Vec<Vec<u8>>,
     /// Which end of the list the client takes from.
     pub(crate) end: End,
-    /// When to give up and reply with a null array. `None` waits forever.
+    /// When to give up. `None` waits forever.
     pub(crate) deadline: Option<Deadline>,
 }
+
+/// Where a waiting client's reply goes. The store only keeps it: what to send is up to
+/// the blocking commands (`command::blpop`).
+pub(crate) type Responder = oneshot::Sender<Reply>;
 
 /// A waiting client: what it waits for, and where its reply goes.
 struct Waiter {
     wait: Wait,
-    respond: oneshot::Sender<Reply>,
+    respond: Responder,
 }
 
 /// Every waiting client. A waiter is listed in three places, so each question is cheap:
@@ -44,7 +45,7 @@ pub(super) struct Waiters {
 }
 
 impl Waiters {
-    pub(super) fn add(&mut self, wait: Wait, respond: oneshot::Sender<Reply>) {
+    pub(super) fn add(&mut self, wait: Wait, respond: Responder) {
         let id = self.next_id;
         self.next_id += 1;
         for key in &wait.keys {
@@ -57,40 +58,33 @@ impl Waiters {
         self.waiters.insert(id, Waiter { wait, respond });
     }
 
-    /// Hands elements of `list`, the list now under `key`, to the clients waiting on it,
-    /// earliest first, one element each, until the list or the waiters run out.
-    pub(super) fn serve(&mut self, key: &[u8], list: &mut List) {
-        while !list.is_empty() {
-            let Some(&id) = self.queues.get(key).and_then(VecDeque::front) else {
-                return;
-            };
-            let Some(Waiter { wait, respond }) = self.remove(id) else {
-                return;
-            };
-            let Some(element) = list.pop(wait.end) else {
-                return;
-            };
-            let reply = Reply::Array(vec![Reply::Bulk(key.to_vec()), Reply::Bulk(element)]);
-            // `send` fails when the client is gone (it disconnected while waiting) and hands
-            // the reply back. The element goes back where it came from, for the next waiter.
-            if let Err(Reply::Array(mut pair)) = respond.send(reply)
-                && let Some(Reply::Bulk(element)) = pair.pop()
-            {
-                list.push(wait.end, element);
-            }
-        }
+    pub(super) fn is_waited_on(&self, key: &[u8]) -> bool {
+        self.queues.contains_key(key)
     }
 
-    /// Replies with a null array to every waiter whose deadline has passed.
-    pub(super) fn time_out(&mut self, now: Instant) {
+    /// The end of the list that the longest-waiting client on `key` takes from.
+    pub(super) fn next_end(&self, key: &[u8]) -> Option<End> {
+        let id = self.queues.get(key)?.front()?;
+        self.waiters.get(id).map(|waiter| waiter.wait.end)
+    }
+
+    /// Takes the longest-waiting client on `key`. It stops waiting on every key it gave.
+    pub(super) fn take_next(&mut self, key: &[u8]) -> Option<Responder> {
+        let &id = self.queues.get(key)?.front()?;
+        self.remove(id).map(|waiter| waiter.respond)
+    }
+
+    /// Takes every client whose deadline has passed.
+    pub(super) fn take_timed_out(&mut self, now: Instant) -> Vec<Responder> {
+        let mut timed_out = Vec::new();
         while let Some(&(deadline, id)) = self.deadlines.first()
             && deadline.is_passed(now)
         {
             if let Some(waiter) = self.remove(id) {
-                // Fails only if the client is gone too; then there is nobody to tell.
-                let _ = waiter.respond.send(Reply::NullArray);
+                timed_out.push(waiter.respond);
             }
         }
+        timed_out
     }
 
     /// The earliest deadline of any waiter, so the store's owner knows when to wake up.

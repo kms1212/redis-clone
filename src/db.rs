@@ -7,7 +7,7 @@ use tokio::{
 };
 
 use crate::{
-    command::{Command, Outcome},
+    command::{Command, Outcome, time_out_waiters},
     error::Error,
     reply::Reply,
     store::{Deadline, Store},
@@ -97,7 +97,7 @@ async fn run(mut requests: mpsc::Receiver<Request>) {
             // `if` turns this branch off while nobody waits with a timeout. Without a
             // deadline there is nothing to sleep until, hence the placeholder `now`.
             _ = sleep_until(next_timeout.map_or_else(Instant::now, Deadline::instant).into()), if next_timeout.is_some() => {
-                store.time_out_waiters(Instant::now());
+                time_out_waiters(&mut store, Instant::now());
             }
         }
     }
