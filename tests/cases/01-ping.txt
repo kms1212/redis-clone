@@ -3,7 +3,7 @@ PING
 PING
 PING hello
 
-# 커맨드 이름은 대소문자를 가리지 않습니다
+# 커맨드 이름은 대소문자를 구분하지 않습니다
 ping
 PiNg hello
 
