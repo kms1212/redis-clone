@@ -31,8 +31,9 @@ impl CommandSpec for IncrBy {
 }
 
 /// Adds `delta` to the integer stored under `key` and replies with the result. A missing
-/// key counts as 0. Reading, adding, and writing all happen while the caller holds the lock,
-/// so two clients incrementing at once cannot lose an update.
+/// key counts as 0. Reading, adding, and writing all happen within one command, and the
+/// store runs one command at a time, so two clients incrementing at once cannot lose an
+/// update.
 ///
 /// INCR, DECR, and DECRBY only decide the delta and call this too, as in real Redis.
 pub(super) fn increment(

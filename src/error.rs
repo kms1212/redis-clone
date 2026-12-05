@@ -9,6 +9,8 @@ pub(crate) enum Error {
     InvalidRequest,
     /// Reported to the client as `-ERR Protocol error: ...`, then the connection is closed.
     Protocol(ProtocolError),
+    /// The task that owns the store is gone, so no command can run. Only a bug stops it.
+    DbStopped,
 }
 
 #[derive(Debug)]
@@ -61,6 +63,7 @@ impl fmt::Display for Error {
             Self::Io(error) => write!(formatter, "{error}"),
             Self::InvalidRequest => write!(formatter, "invalid request"),
             Self::Protocol(error) => write!(formatter, "protocol error: {error}"),
+            Self::DbStopped => write!(formatter, "store task stopped"),
         }
     }
 }

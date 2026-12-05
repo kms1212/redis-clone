@@ -1,35 +1,83 @@
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
-use crate::store::Store;
+use tokio::{
+    select,
+    sync::{mpsc, oneshot},
+    time::{MissedTickBehavior, interval},
+};
 
-/// The keyspace shared by every connection: one store behind one lock.
+use crate::{command::Command, error::Error, reply::Reply, store::Store};
+
+/// How many requests may wait for the store before senders have to wait too. Each connection
+/// has at most one request in flight, so this only matters with many connections at once.
+const QUEUE_LEN: usize = 256;
+
+/// How often expired keys are removed. Real Redis runs its cycle 10 times a second (`hz 10`).
+const EXPIRY_PERIOD: Duration = Duration::from_millis(100);
+
+/// The keyspace shared by every connection. The store itself belongs to a single task (an
+/// "actor") that runs commands one at a time; `Db` is only a handle that sends it commands.
+/// Real Redis is built the same way: one thread executes every command.
 ///
-/// Cloning is cheap: it copies the `Arc` (a reference count), not the store.
+/// Cloning is cheap: it copies the sending end of a channel, not the store.
 ///
-/// Rules this design relies on:
-/// - The lock is held for exactly one command and never across an `.await`. The compiler
-///   enforces the second part: `MutexGuard` is not `Send`, so a task holding it across an
-///   `.await` cannot be passed to `tokio::spawn`.
-/// - Commands see only `&mut Store`, so changing the locking scheme does not touch them.
+/// Why a task rather than `Arc<Mutex<Store>>`: a blocking command (BLPOP) leaves a client
+/// waiting inside the store until some later command serves it. With one owner, "run the
+/// command" and "serve whoever waits" happen in one place, with nothing else in between.
 ///
-/// Revisit this when either of these happens:
-/// - With a multi-threaded runtime, throughput stops growing as worker threads are added
-///   (measure with many connections, not `scripts/cpubench.sh` alone): the single lock is
-///   the bottleneck. Next step is sharding, at the cost of locking several shards for
-///   multi-key commands and for MULTI/EXEC (S09).
-/// - Blocking commands (S07) need waiters that a `Mutex` plus `Notify` cannot express
-///   cleanly: move to one task that owns the store and receives commands over a channel.
-#[derive(Clone, Default)]
+/// Revisit this when, with a multi-threaded runtime, throughput stops growing as connections
+/// are added: every command goes through this one task, so it is the bottleneck. Real Redis
+/// moves reading and writing sockets to other threads but keeps execution on one.
+#[derive(Clone)]
 pub(crate) struct Db {
-    store: Arc<Mutex<Store>>,
+    requests: mpsc::Sender<Request>,
+}
+
+/// One command on its way to the store, and where its reply goes back.
+struct Request {
+    command: Command,
+    respond: oneshot::Sender<Reply>,
 }
 
 impl Db {
-    /// Locks the store for one command.
-    pub(crate) fn lock(&self) -> MutexGuard<'_, Store> {
-        // A panic while holding the lock "poisons" it. No production path panics, so a
-        // poisoned lock would come from a bug in a test-only path; keep serving rather than
-        // failing every later command on every connection.
-        self.store.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Spawns the task that owns an empty store, so it needs a running tokio runtime.
+    pub(crate) fn start() -> Self {
+        let (requests, receiver) = mpsc::channel(QUEUE_LEN);
+        tokio::spawn(run(receiver));
+        Self { requests }
+    }
+
+    /// Runs `command` against the store and waits for its reply.
+    pub(crate) async fn execute(&self, command: Command) -> Result<Reply, Error> {
+        let (respond, reply) = oneshot::channel();
+        self.requests
+            .send(Request { command, respond })
+            .await
+            .map_err(|_| Error::DbStopped)?;
+        reply.await.map_err(|_| Error::DbStopped)
+    }
+}
+
+/// Owns the store until every `Db` handle is dropped. Nothing else ever touches it.
+async fn run(mut requests: mpsc::Receiver<Request>) {
+    let mut store = Store::default();
+    let mut expiry = interval(EXPIRY_PERIOD);
+    // If a cycle runs late, just wait a full period again instead of firing a burst to catch up.
+    expiry.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        // Waits for whichever comes first: the next command or the next expiry cycle.
+        select! {
+            request = requests.recv() => {
+                // `None`: every handle is gone, so no command can ever arrive again.
+                let Some(Request { command, respond }) = request else {
+                    return;
+                };
+                // Fails only if the connection is already gone; nobody is left to tell.
+                let _ = respond.send(command.execute(&mut store, Instant::now()));
+            }
+            // Removes expired keys that nobody reads, which lazy expiry alone would keep in
+            // memory forever.
+            _ = expiry.tick() => store.remove_expired(Instant::now()),
+        }
     }
 }

@@ -14,7 +14,7 @@ impl Str {
     }
 
     /// A copy of the value. The store keeps its own, and a reply needs bytes it owns,
-    /// because the lock is released before the reply is written.
+    /// because the reply leaves the task that owns the store before it is written.
     pub(crate) fn to_bytes(&self) -> Vec<u8> {
         self.0.clone()
     }

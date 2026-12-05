@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
 use crate::{
@@ -45,9 +43,7 @@ where
         }
 
         let reply = match Command::parse(&name, args) {
-            // The guard lives only inside this arm, so the lock is released before the reply
-            // is written below.
-            Ok(command) => command.execute(&mut db.lock(), Instant::now()),
+            Ok(command) => db.execute(command).await?,
             Err(reply) => reply,
         };
         reader.get_mut().write_all(&reply.encode()).await?;
@@ -69,7 +65,7 @@ mod tests {
     /// Attaches a server with its own empty store to an in-memory fake socket and returns
     /// the client end.
     fn connect() -> DuplexStream {
-        connect_to(Db::default())
+        connect_to(Db::start())
     }
 
     /// Like `connect`, but the server uses `db`, so several connections can share it.
@@ -143,7 +139,7 @@ mod tests {
 
     #[tokio::test]
     async fn connections_share_one_store() {
-        let db = Db::default();
+        let db = Db::start();
         let mut writer = connect_to(db.clone());
         let mut reader = connect_to(db);
 
