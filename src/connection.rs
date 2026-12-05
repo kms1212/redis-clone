@@ -1,4 +1,9 @@
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use std::{future, io};
+
+use tokio::{
+    io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
+    select,
+};
 
 use crate::{
     command::Command,
@@ -43,12 +48,37 @@ where
         }
 
         let reply = match Command::parse(&name, args) {
-            Ok(command) => db.execute(command).await?,
+            Ok(command) => select! {
+                // Checked first when both are ready: a reply that has arrived is sent.
+                biased;
+                reply = db.execute(command) => reply?,
+                // Leaving here drops the wait for the reply. A blocked client (BLPOP) that
+                // disconnects is then never handed an element: the store sees the reply
+                // channel closed and keeps the element for the next client.
+                gone = client_gone(reader) => {
+                    gone?;
+                    return Ok(());
+                }
+            },
             Err(reply) => reply,
         };
         reader.get_mut().write_all(&reply.encode()).await?;
     }
     Ok(())
+}
+
+/// Finishes when the client closes the connection. Data the client sends meanwhile (the
+/// next commands) stays in the buffer for later and does not count.
+async fn client_gone<S>(reader: &mut BufReader<S>) -> io::Result<()>
+where
+    S: AsyncRead + Unpin,
+{
+    // `fill_buf` reads more only if the buffer is empty, and consumes nothing, so the next
+    // command is still there to read. Zero bytes means the client closed its side.
+    if reader.fill_buf().await?.is_empty() {
+        return Ok(());
+    }
+    future::pending().await
 }
 
 #[cfg(test)]
@@ -154,5 +184,63 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(read_reply(&mut reader, 7).await, b"$1\r\nv\r\n");
+    }
+
+    #[tokio::test]
+    async fn blocked_client_gets_an_element_pushed_later() {
+        let db = Db::start();
+        let mut waiter = connect_to(db.clone());
+        let mut pusher = connect_to(db);
+
+        waiter
+            .write_all(b"*3\r\n$5\r\nBLPOP\r\n$1\r\nq\r\n$1\r\n0\r\n")
+            .await
+            .unwrap();
+        pusher
+            .write_all(b"*3\r\n$5\r\nRPUSH\r\n$1\r\nq\r\n$1\r\nx\r\n")
+            .await
+            .unwrap();
+        assert_eq!(read_reply(&mut pusher, 4).await, b":1\r\n");
+        assert_eq!(
+            read_reply(&mut waiter, 18).await,
+            b"*2\r\n$1\r\nq\r\n$1\r\nx\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn blocked_client_times_out_with_a_null_array() {
+        let mut client = connect();
+        client
+            .write_all(b"*3\r\n$5\r\nBRPOP\r\n$1\r\nq\r\n$4\r\n0.05\r\n")
+            .await
+            .unwrap();
+        assert_eq!(read_reply(&mut client, 5).await, b"*-1\r\n");
+    }
+
+    #[tokio::test]
+    async fn client_that_disconnects_while_blocked_takes_nothing() {
+        let db = Db::start();
+        let mut waiter = connect_to(db.clone());
+        let mut pusher = connect_to(db);
+
+        waiter
+            .write_all(b"*3\r\n$5\r\nBLPOP\r\n$1\r\nq\r\n$1\r\n0\r\n")
+            .await
+            .unwrap();
+        drop(waiter);
+        // Nothing outside the server shows when it has noticed the closed connection, so
+        // give it a moment. Too short only makes the test pass without checking anything.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        pusher
+            .write_all(b"*3\r\n$5\r\nRPUSH\r\n$1\r\nq\r\n$1\r\nx\r\n")
+            .await
+            .unwrap();
+        assert_eq!(read_reply(&mut pusher, 4).await, b":1\r\n");
+        pusher
+            .write_all(b"*2\r\n$4\r\nLLEN\r\n$1\r\nq\r\n")
+            .await
+            .unwrap();
+        assert_eq!(read_reply(&mut pusher, 4).await, b":1\r\n");
     }
 }

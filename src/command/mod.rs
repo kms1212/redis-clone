@@ -3,9 +3,21 @@
 
 use std::{collections::HashMap, sync::LazyLock, time::Instant};
 
-use crate::{reply::Reply, store::Store, value::WrongType};
+use crate::{
+    reply::Reply,
+    store::{Store, Wait},
+    value::WrongType,
+};
 
-/// What every command module provides.
+/// What running a command leads to.
+pub(crate) enum Outcome {
+    /// A reply to send back right away. Every command but BLPOP / BRPOP ends here.
+    Reply(Reply),
+    /// No reply yet: the client waits in the store until it is served or times out.
+    Wait(Wait),
+}
+
+/// What every command module provides, except a blocking one (see `BlockingSpec`).
 trait CommandSpec: Sized {
     /// Uppercase name, as looked up in the table.
     const NAME: &'static [u8];
@@ -22,6 +34,14 @@ trait CommandSpec: Sized {
     fn execute(self, store: &mut Store, now: Instant) -> Result<Reply, Reply>;
 }
 
+/// What a blocking command module provides: the same as `CommandSpec`, except that
+/// `execute` may keep the client waiting instead of replying.
+trait BlockingSpec: Sized {
+    const NAME: &'static [u8];
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply>;
+    fn execute(self, store: &mut Store, now: Instant) -> Result<Outcome, Reply>;
+}
+
 /// Parses into a `Command`: one entry per command in the lookup table.
 type Parser = fn(Vec<Vec<u8>>) -> Result<Command, Reply>;
 
@@ -30,35 +50,52 @@ const MAX_NAME_LEN: usize = 16;
 
 /// Generates everything that lists every command: the `mod` declarations, the `Command`
 /// enum, the lookup table, and `execute`. A new command is one line in the invocation below
-/// plus its own module.
+/// plus its own module: under `replying` if it implements `CommandSpec`, under `blocking`
+/// if it implements `BlockingSpec`.
 macro_rules! commands {
-    ($($module:ident::$command:ident),+ $(,)?) => {
+    (
+        replying: $($module:ident::$command:ident),+ $(,)?;
+        blocking: $($blocking_module:ident::$blocking:ident),+ $(,)?
+    ) => {
         $(mod $module;)+
+        $(mod $blocking_module;)+
 
         /// A parsed command, ready to execute.
         pub(crate) enum Command {
             $($command($module::$command),)+
+            $($blocking($blocking_module::$blocking),)+
         }
 
         /// Uppercase command name → parser. Built once, the first time a command arrives.
         static COMMANDS: LazyLock<HashMap<&'static [u8], Parser>> = LazyLock::new(|| {
-            HashMap::from([$((
-                <$module::$command as CommandSpec>::NAME,
-                // A closure that captures nothing coerces to a plain function pointer.
-                (|args: Vec<Vec<u8>>| {
-                    <$module::$command as CommandSpec>::parse(args).map(Command::$command)
-                }) as Parser,
-            ),)+])
+            HashMap::from([
+                $((
+                    <$module::$command as CommandSpec>::NAME,
+                    // A closure that captures nothing coerces to a plain function pointer.
+                    (|args: Vec<Vec<u8>>| {
+                        <$module::$command as CommandSpec>::parse(args).map(Command::$command)
+                    }) as Parser,
+                ),)+
+                $((
+                    <$blocking_module::$blocking as BlockingSpec>::NAME,
+                    (|args: Vec<Vec<u8>>| {
+                        <$blocking_module::$blocking as BlockingSpec>::parse(args)
+                            .map(Command::$blocking)
+                    }) as Parser,
+                ),)+
+            ])
         });
 
         impl Command {
-            pub(crate) fn execute(self, store: &mut Store, now: Instant) -> Reply {
+            pub(crate) fn execute(self, store: &mut Store, now: Instant) -> Outcome {
                 let result = match self {
-                    $(Self::$command(command) => command.execute(store, now),)+
+                    $(Self::$command(command) => command.execute(store, now).map(Outcome::Reply),)+
+                    $(Self::$blocking(command) => command.execute(store, now),)+
                 };
-                // Success or failure, what the client receives is a reply.
+                // Success or failure, an error reply is still a reply.
                 match result {
-                    Ok(reply) | Err(reply) => reply,
+                    Ok(outcome) => outcome,
+                    Err(reply) => Outcome::Reply(reply),
                 }
             }
         }
@@ -66,27 +103,31 @@ macro_rules! commands {
 }
 
 commands! {
-    ping::Ping,
-    echo::Echo,
-    set::Set,
-    get::Get,
-    del::Del,
-    exists::Exists,
-    expire::Expire,
-    ttl::Ttl,
-    persist::Persist,
-    dbsize::DbSize,
-    flushall::FlushAll,
-    incrby::IncrBy,
-    incr::Incr,
-    decr::Decr,
-    decrby::DecrBy,
-    lpush::LPush,
-    rpush::RPush,
-    llen::LLen,
-    lpop::LPop,
-    rpop::RPop,
-    lrange::LRange,
+    replying:
+        ping::Ping,
+        echo::Echo,
+        set::Set,
+        get::Get,
+        del::Del,
+        exists::Exists,
+        expire::Expire,
+        ttl::Ttl,
+        persist::Persist,
+        dbsize::DbSize,
+        flushall::FlushAll,
+        incrby::IncrBy,
+        incr::Incr,
+        decr::Decr,
+        decrby::DecrBy,
+        lpush::LPush,
+        rpush::RPush,
+        llen::LLen,
+        lpop::LPop,
+        rpop::RPop,
+        lrange::LRange;
+    blocking:
+        blpop::BLPop,
+        brpop::BRPop,
 }
 
 impl Command {
@@ -172,7 +213,10 @@ pub(crate) fn reply_in(store: &mut Store, frame: &[&[u8]]) -> Reply {
 pub(crate) fn reply_at(store: &mut Store, now: Instant, frame: &[&[u8]]) -> Reply {
     let args = frame[1..].iter().map(|arg| arg.to_vec()).collect();
     match Command::parse(frame[0], args) {
-        Ok(command) => command.execute(store, now),
+        Ok(command) => match command.execute(store, now) {
+            Outcome::Reply(reply) => reply,
+            Outcome::Wait(_) => panic!("the command blocked; test it with a real connection"),
+        },
         Err(reply) => reply,
     }
 }

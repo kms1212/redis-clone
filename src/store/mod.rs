@@ -1,4 +1,5 @@
 mod deadline;
+mod waiters;
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -6,8 +7,15 @@ use std::{
 };
 
 pub(crate) use deadline::{Deadline, TimeUnit};
+pub(crate) use waiters::Wait;
+use waiters::Waiters;
 
-use crate::value::{List, Value, WrongType};
+use tokio::sync::oneshot;
+
+use crate::{
+    reply::Reply,
+    value::{List, Value, WrongType},
+};
 
 /// What is stored under one key.
 struct Entry {
@@ -29,6 +37,9 @@ pub(crate) struct Store {
     /// looking at the others. Holds `(d, k)` exactly when `entries[k].deadline == Some(d)`.
     /// Both fields are private, so only the methods below can break this, and each keeps it.
     deadlines: BTreeSet<(Deadline, Vec<u8>)>,
+    /// Clients kept waiting for a list (BLPOP / BRPOP). They live here, next to the data,
+    /// because the place that changes a list is the place that must serve them.
+    waiters: Waiters,
 }
 
 impl Store {
@@ -75,9 +86,15 @@ impl Store {
     }
 
     /// Runs `update` on the list under `key` and returns what it returns. This is the only
-    /// way to change a list, so two rules about list keys hold for every command:
+    /// way to change a list, so three rules about list keys hold for every command:
     /// - a missing or expired key starts as an empty list, without a deadline;
+    /// - clients waiting on the key (BLPOP) take their elements as soon as `update` creates
+    ///   the list, so `update`'s result (say, RPUSH's new length) is from before they did;
     /// - a list left empty is removed. An empty list never stays in the store.
+    ///
+    /// A list that already exists has nobody waiting on it: a client that came while it held
+    /// elements took one instead of waiting, and a list's arrival serves the waiters until
+    /// either they or the elements run out.
     ///
     /// A live list keeps its deadline. If the key holds another type, `update` does not run.
     ///
@@ -93,6 +110,7 @@ impl Store {
         let Some(entry) = self.live_entry(&key, now) else {
             let mut list = List::default();
             let result = update(&mut list);
+            self.waiters.serve(&key, &mut list);
             if !list.is_empty() {
                 let entry = Entry {
                     value: Value::List(list),
@@ -109,6 +127,27 @@ impl Store {
             self.remove_entry(&key);
         }
         Ok(result)
+    }
+
+    /// Keeps a client waiting until one of `wait.keys` gets a list, its deadline passes, or
+    /// it disconnects. Its reply goes to `respond`.
+    pub(crate) fn wait(&mut self, wait: Wait, respond: oneshot::Sender<Reply>) {
+        self.waiters.add(wait, respond);
+    }
+
+    /// Replies with a null array to every waiting client whose deadline has passed.
+    pub(crate) fn time_out_waiters(&mut self, now: Instant) {
+        self.waiters.time_out(now);
+    }
+
+    /// When the earliest waiting client times out, if any has a deadline.
+    pub(crate) fn next_waiter_deadline(&self) -> Option<Instant> {
+        self.waiters.next_deadline()
+    }
+
+    /// Forgets waiting clients that disconnected.
+    pub(crate) fn remove_departed_waiters(&mut self) {
+        self.waiters.remove_departed();
     }
 
     /// Changes the deadline of an existing key (`None` makes it permanent). A deadline that
@@ -197,8 +236,13 @@ impl Store {
 mod tests {
     use std::time::Duration;
 
+    use tokio::sync::oneshot::{self, error::TryRecvError};
+
     use super::*;
-    use crate::value::{End, Str};
+    use crate::{
+        command::reply_in,
+        value::{End, Str},
+    };
 
     fn string(bytes: &[u8]) -> Value {
         Value::Str(Str::new(bytes.to_vec()))
@@ -380,5 +424,122 @@ mod tests {
         let past = Deadline::after(0, TimeUnit::Seconds, now);
         assert_eq!(store.set_deadline(b"k", past, now), Some(None));
         assert!(!store.contains(b"k", now));
+    }
+
+    /// Makes a client wait on `keys` from `end`, and returns where its reply will arrive.
+    fn wait(
+        store: &mut Store,
+        keys: &[&[u8]],
+        end: End,
+        deadline: Option<Instant>,
+    ) -> oneshot::Receiver<Reply> {
+        let (respond, reply) = oneshot::channel();
+        let keys = keys.iter().map(|key| key.to_vec()).collect();
+        store.wait(
+            Wait {
+                keys,
+                end,
+                deadline,
+            },
+            respond,
+        );
+        reply
+    }
+
+    fn served(key: &[u8], element: &[u8]) -> Result<Reply, TryRecvError> {
+        Ok(Reply::Array(vec![
+            Reply::Bulk(key.to_vec()),
+            Reply::Bulk(element.to_vec()),
+        ]))
+    }
+
+    #[test]
+    fn waiters_are_served_in_arrival_order_one_element_each() {
+        let mut store = Store::default();
+        let mut first = wait(&mut store, &[b"q"], End::Left, None);
+        let mut second = wait(&mut store, &[b"q"], End::Left, None);
+        // The reply is the length before the waiters took their elements, as in real Redis.
+        assert_eq!(
+            reply_in(&mut store, &[b"RPUSH", b"q", b"x", b"y", b"z"]),
+            Reply::Integer(3)
+        );
+        assert_eq!(first.try_recv(), served(b"q", b"x"));
+        assert_eq!(second.try_recv(), served(b"q", b"y"));
+        assert_eq!(
+            reply_in(&mut store, &[b"LRANGE", b"q", b"0", b"-1"]),
+            Reply::Array(vec![Reply::Bulk(b"z".to_vec())])
+        );
+    }
+
+    #[test]
+    fn a_waiter_takes_from_its_own_end_and_an_emptied_list_is_removed() {
+        let mut store = Store::default();
+        let mut right = wait(&mut store, &[b"q"], End::Right, None);
+        let mut left = wait(&mut store, &[b"q"], End::Left, None);
+        reply_in(&mut store, &[b"RPUSH", b"q", b"a", b"b"]);
+        assert_eq!(right.try_recv(), served(b"q", b"b"));
+        assert_eq!(left.try_recv(), served(b"q", b"a"));
+        assert_eq!(reply_in(&mut store, &[b"EXISTS", b"q"]), Reply::Integer(0));
+    }
+
+    #[test]
+    fn a_waiter_on_several_keys_is_served_once() {
+        let mut store = Store::default();
+        let mut reply = wait(&mut store, &[b"a", b"b"], End::Left, None);
+        reply_in(&mut store, &[b"RPUSH", b"b", b"x"]);
+        assert_eq!(reply.try_recv(), served(b"b", b"x"));
+        reply_in(&mut store, &[b"RPUSH", b"a", b"y"]);
+        assert_eq!(reply_in(&mut store, &[b"LLEN", b"a"]), Reply::Integer(1));
+    }
+
+    #[test]
+    fn a_departed_waiter_leaves_the_element_for_the_next() {
+        let mut store = Store::default();
+        drop(wait(&mut store, &[b"q"], End::Left, None));
+        let mut next = wait(&mut store, &[b"q"], End::Left, None);
+        reply_in(&mut store, &[b"RPUSH", b"q", b"x"]);
+        assert_eq!(next.try_recv(), served(b"q", b"x"));
+
+        // With nobody left to take it, the element stays in the list.
+        drop(wait(&mut store, &[b"q"], End::Left, None));
+        reply_in(&mut store, &[b"RPUSH", b"q", b"y"]);
+        assert_eq!(reply_in(&mut store, &[b"LLEN", b"q"]), Reply::Integer(1));
+    }
+
+    #[test]
+    fn a_waiter_times_out_with_a_null_array_at_its_deadline() {
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(1);
+        let mut store = Store::default();
+        let mut reply = wait(&mut store, &[b"q"], End::Left, Some(deadline));
+        assert_eq!(store.next_waiter_deadline(), Some(deadline));
+
+        store.time_out_waiters(deadline - Duration::from_millis(1));
+        assert_eq!(reply.try_recv(), Err(TryRecvError::Empty));
+        store.time_out_waiters(deadline);
+        assert_eq!(reply.try_recv(), Ok(Reply::NullArray));
+        assert_eq!(store.next_waiter_deadline(), None);
+        // Timed out means no longer waiting: a later push is not taken.
+        reply_in(&mut store, &[b"RPUSH", b"q", b"x"]);
+        assert_eq!(reply_in(&mut store, &[b"LLEN", b"q"]), Reply::Integer(1));
+    }
+
+    #[test]
+    fn a_served_waiter_no_longer_times_out() {
+        let mut store = Store::default();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut reply = wait(&mut store, &[b"q"], End::Left, Some(deadline));
+        reply_in(&mut store, &[b"RPUSH", b"q", b"x"]);
+        assert_eq!(reply.try_recv(), served(b"q", b"x"));
+        assert_eq!(store.next_waiter_deadline(), None);
+    }
+
+    #[test]
+    fn departed_waiters_are_forgotten() {
+        let mut store = Store::default();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        drop(wait(&mut store, &[b"q"], End::Left, Some(deadline)));
+        store.remove_departed_waiters();
+        assert_eq!(store.next_waiter_deadline(), None);
     }
 }

@@ -3,10 +3,15 @@ use std::time::{Duration, Instant};
 use tokio::{
     select,
     sync::{mpsc, oneshot},
-    time::{MissedTickBehavior, interval},
+    time::{MissedTickBehavior, interval, sleep_until},
 };
 
-use crate::{command::Command, error::Error, reply::Reply, store::Store};
+use crate::{
+    command::{Command, Outcome},
+    error::Error,
+    reply::Reply,
+    store::Store,
+};
 
 /// How many requests may wait for the store before senders have to wait too. Each connection
 /// has at most one request in flight, so this only matters with many connections at once.
@@ -65,19 +70,35 @@ async fn run(mut requests: mpsc::Receiver<Request>) {
     // If a cycle runs late, just wait a full period again instead of firing a burst to catch up.
     expiry.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
-        // Waits for whichever comes first: the next command or the next expiry cycle.
+        let next_timeout = store.next_waiter_deadline();
+        // Waits for whichever comes first: the next command, the next expiry cycle, or a
+        // waiting client's timeout.
         select! {
             request = requests.recv() => {
                 // `None`: every handle is gone, so no command can ever arrive again.
                 let Some(Request { command, respond }) = request else {
                     return;
                 };
-                // Fails only if the connection is already gone; nobody is left to tell.
-                let _ = respond.send(command.execute(&mut store, Instant::now()));
+                match command.execute(&mut store, Instant::now()) {
+                    // Fails only if the connection is already gone; nobody is left to tell.
+                    Outcome::Reply(reply) => {
+                        let _ = respond.send(reply);
+                    }
+                    // The reply channel goes to the store, which answers later.
+                    Outcome::Wait(wait) => store.wait(wait, respond),
+                }
             }
-            // Removes expired keys that nobody reads, which lazy expiry alone would keep in
-            // memory forever.
-            _ = expiry.tick() => store.remove_expired(Instant::now()),
+            _ = expiry.tick() => {
+                // Removes expired keys that nobody reads, which lazy expiry alone would keep
+                // in memory forever.
+                store.remove_expired(Instant::now());
+                store.remove_departed_waiters();
+            }
+            // `if` turns this branch off while nobody waits with a timeout. Without a
+            // deadline there is nothing to sleep until, hence the placeholder `now`.
+            _ = sleep_until(next_timeout.unwrap_or_else(Instant::now).into()), if next_timeout.is_some() => {
+                store.time_out_waiters(Instant::now());
+            }
         }
     }
 }
