@@ -11,6 +11,8 @@
 #   - 한 줄에 커맨드 하나. 인자는 공백으로 구분 (따옴표는 지원하지 않습니다)
 #   - `#` 으로 시작하는 줄과 빈 줄은 무시
 #   - `SLEEP 0.5` 는 양쪽 서버에 보내지 않고 그냥 대기합니다 (TTL 테스트용)
+#   - `SESSION` 줄과 `END` 줄 사이의 커맨드는 커넥션 하나로 보내고, 출력 전체를 한 번에
+#     비교합니다 (MULTI / EXEC 테스트용). 그 밖의 줄은 줄마다 새 커넥션입니다
 
 set -uo pipefail
 
@@ -111,6 +113,19 @@ fi
 pass=0
 fail=0
 
+# 비교 결과 하나를 세고 출력합니다. 인자: 이름, 기대 출력, 실제 출력
+report() {
+  if [ "$2" = "$3" ]; then
+    pass=$((pass + 1))
+    echo "  ✅ $1"
+  else
+    fail=$((fail + 1))
+    echo "  ❌ $1"
+    echo "       기대: $(echo "$2" | tr '\n' '|')"
+    echo "       실제: $(echo "$3" | tr '\n' '|')"
+  fi
+}
+
 for file in "${files[@]}"; do
   [ -f "$file" ] || continue
   echo ""
@@ -119,9 +134,25 @@ for file in "${files[@]}"; do
   redis-cli -p "$REF_PORT" FLUSHALL >/dev/null 2>&1
   redis-cli -p "$OUR_PORT" FLUSHALL >/dev/null 2>&1
 
+  in_session=0
+  session=()
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       ''|'#'*) continue ;;
+      'SESSION') in_session=1; session=(); continue ;;
+      'END')
+        # redis-cli는 stdin으로 받은 줄을 커넥션 하나로 차례대로 보냅니다
+        expected="$(printf '%s\n' "${session[@]}" | redis-cli -p "$REF_PORT" 2>&1)"
+        actual="$(printf '%s\n' "${session[@]}" | redis-cli -p "$OUR_PORT" 2>&1)"
+        report "[세션] $(printf '%s | ' "${session[@]}")" "$expected" "$actual"
+        in_session=0
+        continue ;;
+    esac
+    if [ "$in_session" -eq 1 ]; then
+      session+=("$line")
+      continue
+    fi
+    case "$line" in
       'SLEEP '*) sleep "${line#SLEEP }"; continue ;;
     esac
 
@@ -129,17 +160,13 @@ for file in "${files[@]}"; do
     expected="$(redis-cli -p "$REF_PORT" $line 2>&1)"
     # shellcheck disable=SC2086
     actual="$(redis-cli -p "$OUR_PORT" $line 2>&1)"
-
-    if [ "$expected" = "$actual" ]; then
-      pass=$((pass + 1))
-      echo "  ✅ $line"
-    else
-      fail=$((fail + 1))
-      echo "  ❌ $line"
-      echo "       기대: $(echo "$expected" | tr '\n' '|')"
-      echo "       실제: $(echo "$actual" | tr '\n' '|')"
-    fi
+    report "$line" "$expected" "$actual"
   done < "$file"
+  # END를 빠뜨린 블록은 아무것도 비교하지 않으므로, 통과로 넘어가지 않게 실패로 셉니다
+  if [ "$in_session" -eq 1 ]; then
+    fail=$((fail + 1))
+    echo "  ❌ SESSION 블록이 END 없이 끝났습니다"
+  fi
 done
 
 echo ""
