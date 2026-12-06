@@ -49,6 +49,13 @@ struct Entry {
     number: u64,
 }
 
+impl Entry {
+    fn is_expired(&self, now: Instant) -> bool {
+        self.deadline
+            .is_some_and(|deadline| deadline.is_passed(now))
+    }
+}
+
 /// Every key, its value, and when it expires.
 ///
 /// Commands reach the data only through these methods, never through the collections
@@ -309,7 +316,7 @@ impl Store {
     pub(crate) fn keys(&self, now: Instant) -> impl Iterator<Item = &[u8]> {
         self.entries
             .iter()
-            .filter(move |(_, entry)| !entry.deadline.is_some_and(|d| d.is_passed(now)))
+            .filter(move |(_, entry)| !entry.is_expired(now))
             .map(|(key, _)| key.as_slice())
     }
 
@@ -374,12 +381,7 @@ impl Store {
 
     /// The entry under `key`, unless it is missing or expired. An expired one is removed.
     fn live_entry(&mut self, key: &[u8], now: Instant) -> Option<&mut Entry> {
-        let expired = self
-            .entries
-            .get(key)?
-            .deadline
-            .is_some_and(|deadline| deadline.is_passed(now));
-        if expired {
+        if self.entries.get(key)?.is_expired(now) {
             self.remove_entry(key);
             return None;
         }
