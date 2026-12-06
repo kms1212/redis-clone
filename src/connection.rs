@@ -60,7 +60,7 @@ where
                     return Ok(());
                 }
             },
-            Err(reply) => reply,
+            Err(error) => error.into_reply(),
         };
         reader.get_mut().write_all(&reply.encode()).await?;
     }

@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, not_integer_reply, wrong_args_reply};
+use super::{CommandSpec, not_integer_reply, arity_error, ParseError};
 use crate::{integer::Integer, reply::Reply, store::Store};
 
 /// `LRANGE key start stop`
@@ -13,12 +13,12 @@ pub(crate) struct LRange {
 impl CommandSpec for LRange {
     const NAME: &'static [u8] = b"LRANGE";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let mut args = args.into_iter();
         let (Some(key), Some(start), Some(stop), None) =
             (args.next(), args.next(), args.next(), args.next())
         else {
-            return Err(wrong_args_reply(Self::NAME));
+            return Err(arity_error(Self::NAME));
         };
         // Parsed here, before the key is looked at: a bad index is reported even when
         // the key holds another type, as in real Redis.

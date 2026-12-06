@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, wrong_args_reply};
+use super::{CommandSpec, arity_error, ParseError};
 use crate::{reply::Reply, store::Store};
 
 pub(crate) struct DbSize;
@@ -8,9 +8,9 @@ pub(crate) struct DbSize;
 impl CommandSpec for DbSize {
     const NAME: &'static [u8] = b"DBSIZE";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         if !args.is_empty() {
-            return Err(wrong_args_reply(Self::NAME));
+            return Err(arity_error(Self::NAME));
         }
         Ok(Self)
     }

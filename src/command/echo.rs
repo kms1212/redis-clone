@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, one_arg};
+use super::{CommandSpec, one_arg, ParseError};
 use crate::{store::Store, reply::Reply};
 
 /// ECHO takes exactly one argument.
@@ -11,7 +11,7 @@ pub(crate) struct Echo {
 impl CommandSpec for Echo {
     const NAME: &'static [u8] = b"ECHO";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let message = one_arg(args, Self::NAME)?;
         Ok(Self { message })
     }

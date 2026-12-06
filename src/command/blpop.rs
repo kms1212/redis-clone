@@ -1,6 +1,6 @@
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use super::{BlockingSpec, Outcome, wrong_args_reply};
+use super::{BlockingSpec, Outcome, ParseError, arity_error};
 use crate::{
     reply::Reply,
     store::{Deadline, Store, TimeUnit, Wait},
@@ -17,7 +17,7 @@ pub(crate) struct BLPop {
 impl BlockingSpec for BLPop {
     const NAME: &'static [u8] = b"BLPOP";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let (keys, timeout) = parse_blocking_pop(args, Self::NAME)?;
         Ok(Self { keys, timeout })
     }
@@ -32,10 +32,10 @@ impl BlockingSpec for BLPop {
 pub(super) fn parse_blocking_pop(
     mut args: Vec<Vec<u8>>,
     name: &[u8],
-) -> Result<(Vec<Vec<u8>>, Option<i64>), Reply> {
+) -> Result<(Vec<Vec<u8>>, Option<i64>), ParseError> {
     let timeout = match args.pop() {
         Some(timeout) if !args.is_empty() => timeout,
-        _ => return Err(wrong_args_reply(name)),
+        _ => return Err(arity_error(name)),
     };
     Ok((args, parse_timeout(&timeout)?))
 }

@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, invalid_expire_reply, not_integer_reply, wrong_args_reply};
+use super::{CommandSpec, ParseError, arity_error, invalid_expire_reply, not_integer_reply};
 use crate::{
     integer::Integer,
     reply::Reply,
@@ -16,17 +16,17 @@ pub(crate) struct Expire {
 impl CommandSpec for Expire {
     const NAME: &'static [u8] = b"EXPIRE";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let mut args = args.into_iter();
         let (Some(key), Some(seconds)) = (args.next(), args.next()) else {
-            return Err(wrong_args_reply(Self::NAME));
+            return Err(arity_error(Self::NAME));
         };
         // Real Redis checks options before the number, so `EXPIRE k abc foo` complains about
         // `foo`. With no option implemented, every option is unsupported.
         if let Some(option) = args.next() {
             let mut message = b"ERR Unsupported option ".to_vec();
             message.extend(option);
-            return Err(Reply::Error(message));
+            return Err(ParseError::Invalid(Reply::Error(message)));
         }
         let seconds = Integer::parse(&seconds).map(Integer::get).ok_or_else(not_integer_reply)?;
         Ok(Self { key, seconds })

@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, not_integer_reply, overflow_reply, wrong_args_reply};
+use super::{CommandSpec, not_integer_reply, overflow_reply, arity_error, ParseError};
 use crate::{
     integer::Integer,
     reply::Reply,
@@ -16,10 +16,10 @@ pub(crate) struct IncrBy {
 impl CommandSpec for IncrBy {
     const NAME: &'static [u8] = b"INCRBY";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let mut args = args.into_iter();
         let (Some(key), Some(delta), None) = (args.next(), args.next(), args.next()) else {
-            return Err(wrong_args_reply(Self::NAME));
+            return Err(arity_error(Self::NAME));
         };
         let delta = Integer::parse(&delta).ok_or_else(not_integer_reply)?;
         Ok(Self { key, delta })

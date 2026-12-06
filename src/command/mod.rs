@@ -19,13 +19,42 @@ pub(crate) enum Outcome {
     Wait(Wait),
 }
 
+/// Why a command's arguments were not accepted. Both hold the error reply for the client;
+/// they differ in when real Redis finds the problem, which matters inside MULTI.
+pub(crate) enum ParseError {
+    /// Found before the command runs: an unknown name, or an argument count outside the
+    /// command's arity (`COMMAND INFO`). Inside MULTI the command is not queued, and the
+    /// transaction fails.
+    Refused(Reply),
+    /// Found only when the command runs: anything else, including a count that fits the
+    /// arity but is still wrong (HSET with a field left without a value). Inside MULTI the
+    /// command is queued, and the error is its part of EXEC's reply.
+    Invalid(Reply),
+}
+
+impl ParseError {
+    pub(crate) fn into_reply(self) -> Reply {
+        match self {
+            Self::Refused(reply) | Self::Invalid(reply) => reply,
+        }
+    }
+}
+
+/// Lets `?` pass on an error reply from a helper (an integer that does not parse, say):
+/// every such problem is found when the command runs.
+impl From<Reply> for ParseError {
+    fn from(reply: Reply) -> Self {
+        Self::Invalid(reply)
+    }
+}
+
 /// What every command module provides, except a blocking one (see `BlockingSpec`).
 trait CommandSpec: Sized {
     /// Uppercase name, as looked up in the table.
     const NAME: &'static [u8];
     /// Validates the arguments (the command name excluded). On failure, returns the error
     /// reply to send back to the client.
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply>;
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError>;
     /// Consumes the command so its arguments can move into the reply or the store.
     ///
     /// `now` is read once per command by the caller, so a command sees a single "now" from
@@ -40,12 +69,12 @@ trait CommandSpec: Sized {
 /// `execute` may keep the client waiting instead of replying.
 trait BlockingSpec: Sized {
     const NAME: &'static [u8];
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply>;
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError>;
     fn execute(self, store: &mut Store, now: Instant) -> Result<Outcome, Reply>;
 }
 
 /// Parses into a `Command`: one entry per command in the lookup table.
-type Parser = fn(Vec<Vec<u8>>) -> Result<Command, Reply>;
+type Parser = fn(Vec<Vec<u8>>) -> Result<Command, ParseError>;
 
 /// Longest command name the table may hold. A longer name cannot be a known command.
 const MAX_NAME_LEN: usize = 16;
@@ -141,12 +170,11 @@ commands! {
 }
 
 impl Command {
-    /// On failure, returns the error reply to send back to the client.
-    pub(crate) fn parse(name: &[u8], args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    pub(crate) fn parse(name: &[u8], args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let mut buffer = [0; MAX_NAME_LEN];
         match uppercase(name, &mut buffer).and_then(|key| COMMANDS.get(key)) {
             Some(parse) => parse(args),
-            None => Err(unknown_command_reply(name, &args)),
+            None => Err(ParseError::Refused(unknown_command_reply(name, &args))),
         }
     }
 }
@@ -165,24 +193,29 @@ fn wrong_args_reply(name: &[u8]) -> Reply {
     command_error(b"ERR wrong number of arguments for ", name)
 }
 
+/// For an argument count outside the command's arity.
+fn arity_error(name: &[u8]) -> ParseError {
+    ParseError::Refused(wrong_args_reply(name))
+}
+
 /// The argument of a command that takes exactly one (a key, or ECHO's message).
-fn one_arg(args: Vec<Vec<u8>>, name: &[u8]) -> Result<Vec<u8>, Reply> {
+fn one_arg(args: Vec<Vec<u8>>, name: &[u8]) -> Result<Vec<u8>, ParseError> {
     let mut args = args.into_iter();
     match (args.next(), args.next()) {
         (Some(arg), None) => Ok(arg),
-        _ => Err(wrong_args_reply(name)),
+        _ => Err(arity_error(name)),
     }
 }
 
 /// The key and the rest of the arguments, at least one (LPUSH's elements, for example).
-fn key_and_more(args: Vec<Vec<u8>>, name: &[u8]) -> Result<(Vec<u8>, Vec<Vec<u8>>), Reply> {
+fn key_and_more(args: Vec<Vec<u8>>, name: &[u8]) -> Result<(Vec<u8>, Vec<Vec<u8>>), ParseError> {
     let mut args = args.into_iter();
     let Some(key) = args.next() else {
-        return Err(wrong_args_reply(name));
+        return Err(arity_error(name));
     };
     let rest: Vec<_> = args.collect();
     if rest.is_empty() {
-        return Err(wrong_args_reply(name));
+        return Err(arity_error(name));
     }
     Ok((key, rest))
 }
@@ -254,7 +287,7 @@ pub(crate) fn reply_at(store: &mut Store, now: Instant, frame: &[&[u8]]) -> Repl
             Outcome::Reply(reply) => reply,
             Outcome::Wait(_) => panic!("the command blocked; test it with a real connection"),
         },
-        Err(reply) => reply,
+        Err(error) => error.into_reply(),
     }
 }
 

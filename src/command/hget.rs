@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, wrong_args_reply};
+use super::{CommandSpec, ParseError, arity_error};
 use crate::{reply::Reply, store::Store};
 
 /// `HGET key field`
@@ -12,10 +12,10 @@ pub(crate) struct HGet {
 impl CommandSpec for HGet {
     const NAME: &'static [u8] = b"HGET";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let mut args = args.into_iter();
         let (Some(key), Some(field), None) = (args.next(), args.next(), args.next()) else {
-            return Err(wrong_args_reply(Self::NAME));
+            return Err(arity_error(Self::NAME));
         };
         Ok(Self { key, field })
     }

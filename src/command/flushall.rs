@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::CommandSpec;
+use super::{CommandSpec, ParseError};
 use crate::{reply::Reply, store::Store};
 
 /// `FLUSHALL`. The ASYNC / SYNC options are not implemented: any argument is a syntax error.
@@ -9,9 +9,9 @@ pub(crate) struct FlushAll;
 impl CommandSpec for FlushAll {
     const NAME: &'static [u8] = b"FLUSHALL";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         if !args.is_empty() {
-            return Err(Reply::Error(b"ERR syntax error".to_vec()));
+            return Err(ParseError::Invalid(Reply::Error(b"ERR syntax error".to_vec())));
         }
         Ok(Self)
     }

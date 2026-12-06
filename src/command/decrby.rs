@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, incrby::increment, not_integer_reply, wrong_args_reply};
+use super::{CommandSpec, incrby::increment, not_integer_reply, arity_error, ParseError};
 use crate::{integer::Integer, reply::Reply, store::Store};
 
 /// `DECRBY key decrement`: INCRBY with the decrement's sign flipped.
@@ -13,10 +13,10 @@ pub(crate) struct DecrBy {
 impl CommandSpec for DecrBy {
     const NAME: &'static [u8] = b"DECRBY";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let mut args = args.into_iter();
         let (Some(key), Some(decrement), None) = (args.next(), args.next(), args.next()) else {
-            return Err(wrong_args_reply(Self::NAME));
+            return Err(arity_error(Self::NAME));
         };
         let decrement = Integer::parse(&decrement).ok_or_else(not_integer_reply)?;
         // Only i64::MIN cannot be negated. Real Redis refuses it here, before looking at the

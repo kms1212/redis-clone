@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, wrong_args_reply};
+use super::{CommandSpec, ParseError, wrong_args_reply};
 use crate::{store::Store, reply::Reply};
 
 pub(crate) struct Ping {
@@ -10,12 +10,13 @@ pub(crate) struct Ping {
 impl CommandSpec for Ping {
     const NAME: &'static [u8] = b"PING";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         // into_iter takes ownership of each argument instead of copying it.
         let mut args = args.into_iter();
         match (args.next(), args.next()) {
             (message, None) => Ok(Self { message }),
-            _ => Err(wrong_args_reply(Self::NAME)),
+            // PING's arity allows any count, so real Redis finds this only when it runs.
+            _ => Err(ParseError::Invalid(wrong_args_reply(Self::NAME))),
         }
     }
 

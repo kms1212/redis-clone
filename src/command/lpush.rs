@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, key_and_more};
+use super::{CommandSpec, ParseError, key_and_more};
 use crate::{reply::Reply, store::Store, value::End};
 
 /// `LPUSH key element [element ...]`
@@ -12,7 +12,7 @@ pub(crate) struct LPush {
 impl CommandSpec for LPush {
     const NAME: &'static [u8] = b"LPUSH";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let (key, elements) = key_and_more(args, Self::NAME)?;
         Ok(Self { key, elements })
     }

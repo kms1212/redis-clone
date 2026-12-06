@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, one_arg};
+use super::{CommandSpec, one_arg, ParseError};
 use crate::{reply::Reply, store::Store};
 
 /// `LLEN key`
@@ -11,7 +11,7 @@ pub(crate) struct LLen {
 impl CommandSpec for LLen {
     const NAME: &'static [u8] = b"LLEN";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let key = one_arg(args, Self::NAME)?;
         Ok(Self { key })
     }

@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, key_and_more};
+use super::{CommandSpec, key_and_more, ParseError};
 use crate::{reply::Reply, store::Store};
 
 /// `HDEL key field [field ...]`
@@ -12,7 +12,7 @@ pub(crate) struct HDel {
 impl CommandSpec for HDel {
     const NAME: &'static [u8] = b"HDEL";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let (key, fields) = key_and_more(args, Self::NAME)?;
         Ok(Self { key, fields })
     }

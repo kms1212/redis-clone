@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, invalid_expire_reply, not_integer_reply, wrong_args_reply};
+use super::{CommandSpec, ParseError, arity_error, invalid_expire_reply, not_integer_reply};
 use crate::{
     integer::Integer,
     reply::Reply,
@@ -30,10 +30,10 @@ enum Condition {
 impl CommandSpec for Set {
     const NAME: &'static [u8] = b"SET";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let mut args = args.into_iter();
         let (Some(key), Some(value)) = (args.next(), args.next()) else {
-            return Err(wrong_args_reply(Self::NAME));
+            return Err(arity_error(Self::NAME));
         };
 
         let syntax_error = || Reply::Error(b"ERR syntax error".to_vec());
@@ -56,10 +56,10 @@ impl CommandSpec for Set {
             } else if is(b"PX") {
                 TimeUnit::Milliseconds
             } else {
-                return Err(syntax_error());
+                return Err(ParseError::Invalid(syntax_error()));
             };
             if expiry.as_ref().is_some_and(|(other, _)| *other != unit) {
-                return Err(syntax_error());
+                return Err(ParseError::Invalid(syntax_error()));
             }
             let amount = args.next().ok_or_else(syntax_error)?;
             expiry = Some((unit, amount));
@@ -71,7 +71,7 @@ impl CommandSpec for Set {
                 let amount = Integer::parse(&amount).map(Integer::get).ok_or_else(not_integer_reply)?;
                 // Unlike EXPIRE, SET refuses a deadline that has already passed.
                 if amount <= 0 {
-                    return Err(invalid_expire_reply(Self::NAME));
+                    return Err(ParseError::Invalid(invalid_expire_reply(Self::NAME)));
                 }
                 Some((unit, amount))
             }

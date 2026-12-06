@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, one_arg};
+use super::{CommandSpec, one_arg, ParseError};
 use crate::{store::Store, reply::Reply};
 
 pub(crate) struct Get {
@@ -10,7 +10,7 @@ pub(crate) struct Get {
 impl CommandSpec for Get {
     const NAME: &'static [u8] = b"GET";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let key = one_arg(args, Self::NAME)?;
         Ok(Self { key })
     }

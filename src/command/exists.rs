@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, wrong_args_reply};
+use super::{CommandSpec, arity_error, ParseError};
 use crate::{store::Store, reply::Reply};
 
 pub(crate) struct Exists {
@@ -10,9 +10,9 @@ pub(crate) struct Exists {
 impl CommandSpec for Exists {
     const NAME: &'static [u8] = b"EXISTS";
 
-    fn parse(keys: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(keys: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         if keys.is_empty() {
-            return Err(wrong_args_reply(Self::NAME));
+            return Err(arity_error(Self::NAME));
         }
         Ok(Self { keys })
     }

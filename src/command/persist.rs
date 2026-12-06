@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, one_arg};
+use super::{CommandSpec, one_arg, ParseError};
 use crate::{reply::Reply, store::Store};
 
 pub(crate) struct Persist {
@@ -10,7 +10,7 @@ pub(crate) struct Persist {
 impl CommandSpec for Persist {
     const NAME: &'static [u8] = b"PERSIST";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let key = one_arg(args, Self::NAME)?;
         Ok(Self { key })
     }

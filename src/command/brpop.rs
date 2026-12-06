@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use super::{
-    BlockingSpec, Outcome,
+    BlockingSpec, Outcome, ParseError,
     blpop::{blocking_pop, parse_blocking_pop},
 };
 use crate::{reply::Reply, store::Store, value::End};
@@ -16,7 +16,7 @@ pub(crate) struct BRPop {
 impl BlockingSpec for BRPop {
     const NAME: &'static [u8] = b"BRPOP";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let (keys, timeout) = parse_blocking_pop(args, Self::NAME)?;
         Ok(Self { keys, timeout })
     }

@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, wrong_args_reply};
+use super::{CommandSpec, ParseError, arity_error, wrong_args_reply};
 use crate::{reply::Reply, store::Store};
 
 /// `HSET key field value [field value ...]`
@@ -12,21 +12,27 @@ pub(crate) struct HSet {
 impl CommandSpec for HSet {
     const NAME: &'static [u8] = b"HSET";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let mut args = args.into_iter();
         let Some(key) = args.next() else {
-            return Err(wrong_args_reply(Self::NAME));
+            return Err(arity_error(Self::NAME));
         };
         let mut pairs = Vec::new();
         while let Some(field) = args.next() {
-            // A field without its value is a count error too, as in real Redis.
             let Some(value) = args.next() else {
-                return Err(wrong_args_reply(Self::NAME));
+                // Same message either way, as in real Redis. But with a pair before it, the
+                // count fits HSET's arity (at least a key, a field and a value), so real
+                // Redis finds this only when it runs.
+                return Err(if pairs.is_empty() {
+                    arity_error(Self::NAME)
+                } else {
+                    ParseError::Invalid(wrong_args_reply(Self::NAME))
+                });
             };
             pairs.push((field, value));
         }
         if pairs.is_empty() {
-            return Err(wrong_args_reply(Self::NAME));
+            return Err(arity_error(Self::NAME));
         }
         Ok(Self { key, pairs })
     }

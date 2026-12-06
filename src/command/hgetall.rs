@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, one_arg};
+use super::{CommandSpec, one_arg, ParseError};
 use crate::{reply::Reply, store::Store};
 
 /// `HGETALL key`
@@ -11,7 +11,7 @@ pub(crate) struct HGetAll {
 impl CommandSpec for HGetAll {
     const NAME: &'static [u8] = b"HGETALL";
 
-    fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
+    fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let key = one_arg(args, Self::NAME)?;
         Ok(Self { key })
     }
