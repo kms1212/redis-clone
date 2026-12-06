@@ -3,7 +3,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use super::{BlockingSpec, Outcome, ParseError, arity_error};
 use crate::{
     reply::Reply,
-    store::{Deadline, Store, TimeUnit, Wait},
+    store::{Deadline, Store, TimeUnit, Update, Wait},
     value::End,
 };
 
@@ -73,7 +73,8 @@ pub(super) fn blocking_pop(
     };
     let key = keys.swap_remove(index);
     // A copy of the key: the store keeps its own, and the reply needs one too.
-    let element = store.update_list(key.clone(), now, |list| list.pop(end))?;
+    // Always a change: the key was picked for holding a list, and a list is never empty.
+    let element = store.update_list(key.clone(), now, |list| Update::Changed(list.pop(end)))?;
     Ok(Outcome::Reply(match element {
         Some(element) => served(key, element),
         // Cannot happen: a list in the store is never empty.
@@ -94,8 +95,10 @@ pub(super) fn serve_waiters(store: &mut Store, now: Instant) {
     while let Some(key) = store.take_ready_key() {
         while let Some(end) = store.next_waiter_end(&key) {
             // Stops when the list runs out. `Err` cannot happen: the key was just given a list.
-            let Ok(Some(element)) = store.update_list(key.clone(), now, |list| list.pop(end))
-            else {
+            let Ok(Some(element)) = store.update_list(key.clone(), now, |list| {
+                let element = list.pop(end);
+                Update::changed_if(element.is_some(), element)
+            }) else {
                 break;
             };
             let Some(respond) = store.take_next_waiter(&key) else {
@@ -106,7 +109,10 @@ pub(super) fn serve_waiters(store: &mut Store, now: Instant) {
             if let Err(Reply::Array(mut pair)) = respond.send(served(key.clone(), element))
                 && let Some(Reply::Bulk(element)) = pair.pop()
             {
-                let _ = store.update_list(key.clone(), now, |list| list.push(end, element));
+                let _ = store.update_list(key.clone(), now, |list| {
+                    list.push(end, element);
+                    Update::Changed(())
+                });
             }
         }
     }

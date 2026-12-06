@@ -1,7 +1,10 @@
 use std::time::Instant;
 
 use super::{CommandSpec, ParseError, arity_error, wrong_args_reply};
-use crate::{reply::Reply, store::Store};
+use crate::{
+    reply::Reply,
+    store::{Store, Update},
+};
 
 /// `HSET key field value [field value ...]`
 pub(crate) struct HSet {
@@ -40,11 +43,14 @@ impl CommandSpec for HSet {
     /// Replies with how many fields are new. Fields already there count for nothing.
     fn execute(self, store: &mut Store, now: Instant) -> Result<Reply, Reply> {
         let added = store.update_hash(self.key, now, |hash| {
-            self.pairs
+            let added = self
+                .pairs
                 .into_iter()
                 .map(|(field, value)| hash.set(field, value))
                 .filter(|&added| added)
-                .count()
+                .count();
+            // A change even if every field already had that value, as in real Redis.
+            Update::Changed(added)
         })?;
         // Fits: a hash cannot hold anywhere near i64::MAX fields.
         Ok(Reply::Integer(added as i64))

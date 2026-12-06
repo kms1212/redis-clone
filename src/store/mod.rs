@@ -12,6 +12,32 @@ pub(crate) use waiters::{Responder, Wait};
 
 use crate::value::{Collection, End, Hash, List, Value, WrongType};
 
+/// What an update to a collection returns: its result, and whether it changed the
+/// collection. A command that only might change it (HDEL of a field that is not there, say)
+/// has to say which happened.
+pub(crate) enum Update<R> {
+    Changed(R),
+    Unchanged(R),
+}
+
+impl<R> Update<R> {
+    pub(crate) fn changed_if(changed: bool, result: R) -> Self {
+        if changed {
+            Self::Changed(result)
+        } else {
+            Self::Unchanged(result)
+        }
+    }
+
+    /// The result, and whether the collection changed.
+    fn into_parts(self) -> (R, bool) {
+        match self {
+            Self::Changed(result) => (result, true),
+            Self::Unchanged(result) => (result, false),
+        }
+    }
+}
+
 /// What is stored under one key.
 struct Entry {
     value: Value,
@@ -95,7 +121,7 @@ impl Store {
         &mut self,
         key: Vec<u8>,
         now: Instant,
-        update: impl FnOnce(&mut List) -> R,
+        update: impl FnOnce(&mut List) -> Update<R>,
     ) -> Result<R, WrongType> {
         // A copy, made only when someone waits: `update_collection` takes the key itself.
         let ready_key =
@@ -115,7 +141,7 @@ impl Store {
         &mut self,
         key: Vec<u8>,
         now: Instant,
-        update: impl FnOnce(&mut Hash) -> R,
+        update: impl FnOnce(&mut Hash) -> Update<R>,
     ) -> Result<R, WrongType> {
         self.update_collection(key, now, update)
     }
@@ -132,17 +158,18 @@ impl Store {
     ///
     /// `update` is a closure: the caller passes in the code to run on the collection.
     /// `FnOnce` means it is called at most once, so it may move values (the elements to push)
-    /// out of its surroundings. `R` is whatever that closure returns, chosen by each caller.
+    /// out of its surroundings. `R` is the result inside the `Update` the closure returns,
+    /// chosen by each caller.
     /// `C` is the collection type, which the caller picks by the closure's argument type.
     fn update_collection<C: Collection, R>(
         &mut self,
         key: Vec<u8>,
         now: Instant,
-        update: impl FnOnce(&mut C) -> R,
+        update: impl FnOnce(&mut C) -> Update<R>,
     ) -> Result<R, WrongType> {
         let Some(entry) = self.live_entry(&key, now) else {
             let mut collection = C::default();
-            let result = update(&mut collection);
+            let (result, _) = update(&mut collection).into_parts();
             if !collection.is_empty() {
                 let entry = Entry {
                     value: collection.into_value(),
@@ -153,7 +180,7 @@ impl Store {
             return Ok(result);
         };
         let collection = C::from_value_mut(&mut entry.value)?;
-        let result = update(collection);
+        let (result, _) = update(collection).into_parts();
         // `collection` borrows from `self`; it is last used here, so `self` is free below.
         if collection.is_empty() {
             self.remove_entry(&key);
@@ -391,14 +418,14 @@ mod tests {
         let now = Instant::now();
         let mut store = Store::default();
         assert_eq!(
-            store.update_list(b"k".to_vec(), now, |list| list.len()),
+            store.update_list(b"k".to_vec(), now, |list| Update::Unchanged(list.len())),
             Ok(0)
         );
         assert!(!store.contains(b"k", now));
 
         let len = store.update_list(b"k".to_vec(), now, |list| {
             list.push(End::Right, b"a".to_vec());
-            list.len()
+            Update::Changed(list.len())
         });
         assert_eq!(len, Ok(1));
         assert_eq!(store.deadline(b"k", now), Some(None));
@@ -410,7 +437,7 @@ mod tests {
         let mut store = Store::default();
         let push = |list: &mut List| {
             list.push(End::Right, b"a".to_vec());
-            list.len()
+            Update::Changed(list.len())
         };
         assert_eq!(store.update_list(b"k".to_vec(), now, push), Ok(1));
         store.set_deadline(b"k", in_ten_seconds(now), now);
@@ -431,12 +458,15 @@ mod tests {
         let mut store = Store::default();
         store
             .update_list(b"k".to_vec(), now, |list| {
-                list.push(End::Right, b"a".to_vec())
+                list.push(End::Right, b"a".to_vec());
+                Update::Changed(())
             })
             .unwrap();
         store.set_deadline(b"k", in_ten_seconds(now), now);
 
-        let popped = store.update_list(b"k".to_vec(), now, |list| list.pop(End::Left));
+        let popped = store.update_list(b"k".to_vec(), now, |list| {
+            Update::Changed(list.pop(End::Left))
+        });
         assert_eq!(popped, Ok(Some(b"a".to_vec())));
         assert_eq!(store.len(), 0);
         // The deadline left the index too: a key made again under the same name must not
@@ -452,7 +482,10 @@ mod tests {
         let mut store = Store::default();
         store.set(b"s".to_vec(), string(b"v"), None);
         let mut ran = false;
-        let result = store.update_list(b"s".to_vec(), now, |_| ran = true);
+        let result = store.update_list(b"s".to_vec(), now, |_| {
+            ran = true;
+            Update::Unchanged(())
+        });
         assert_eq!(result, Err(WrongType));
         assert!(!ran);
         assert_eq!(store.get(b"s", now), Some(&string(b"v")));

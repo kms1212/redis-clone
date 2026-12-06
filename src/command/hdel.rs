@@ -1,7 +1,10 @@
 use std::time::Instant;
 
 use super::{CommandSpec, key_and_more, ParseError};
-use crate::{reply::Reply, store::Store};
+use crate::{
+    reply::Reply,
+    store::{Store, Update},
+};
 
 /// `HDEL key field [field ...]`
 pub(crate) struct HDel {
@@ -22,10 +25,12 @@ impl CommandSpec for HDel {
     /// `update_hash` does, not this command.
     fn execute(self, store: &mut Store, now: Instant) -> Result<Reply, Reply> {
         let removed = store.update_hash(self.key, now, |hash| {
-            self.fields
+            let removed = self
+                .fields
                 .iter()
                 .filter(|field| hash.remove(field))
-                .count()
+                .count();
+            Update::changed_if(removed > 0, removed)
         })?;
         // Fits: a hash cannot hold anywhere near i64::MAX fields.
         Ok(Reply::Integer(removed as i64))

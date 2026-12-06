@@ -1,7 +1,11 @@
 use std::time::Instant;
 
 use super::{CommandSpec, ParseError, key_and_more};
-use crate::{reply::Reply, store::Store, value::End};
+use crate::{
+    reply::Reply,
+    store::{Store, Update},
+    value::End,
+};
 
 /// `LPUSH key element [element ...]`
 pub(crate) struct LPush {
@@ -39,7 +43,8 @@ pub(super) fn push(
         for element in elements {
             list.push(end, element);
         }
-        list.len()
+        // Always a change: parsing made sure there is at least one element.
+        Update::Changed(list.len())
     })?;
     // Fits: a list cannot hold anywhere near i64::MAX elements.
     Ok(Reply::Integer(len as i64))

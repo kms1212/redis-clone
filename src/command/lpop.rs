@@ -1,7 +1,11 @@
 use std::time::Instant;
 
 use super::{CommandSpec, one_arg, ParseError};
-use crate::{reply::Reply, store::Store, value::End};
+use crate::{
+    reply::Reply,
+    store::{Store, Update},
+    value::End,
+};
 
 /// `LPOP key`. The optional count argument of real Redis is not implemented.
 pub(crate) struct LPop {
@@ -31,7 +35,10 @@ pub(super) fn pop(
     end: End,
     now: Instant,
 ) -> Result<Reply, Reply> {
-    let element = store.update_list(key, now, |list| list.pop(end))?;
+    let element = store.update_list(key, now, |list| {
+        let element = list.pop(end);
+        Update::changed_if(element.is_some(), element)
+    })?;
     Ok(match element {
         // The element moves out of the list into the reply: no copy.
         Some(element) => Reply::Bulk(element),

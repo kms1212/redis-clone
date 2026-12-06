@@ -1,7 +1,12 @@
 use std::time::Instant;
 
 use super::{CommandSpec, not_integer_reply, overflow_reply, arity_error, ParseError};
-use crate::{integer::Integer, reply::Reply, store::Store};
+use crate::{
+    integer::Integer,
+    reply::Reply,
+    store::{Store, Update},
+    value::Hash,
+};
 
 /// `HINCRBY key field increment`
 pub(crate) struct HIncrBy {
@@ -29,23 +34,28 @@ impl CommandSpec for HIncrBy {
     /// Adds the increment to the integer in `field` and replies with the result. A missing
     /// key or field counts as 0, like INCRBY's missing key.
     fn execute(self, store: &mut Store, now: Instant) -> Result<Reply, Reply> {
-        // The return type is written out: `?` may convert the error into any type that has
-        // a `From` for it, so the compiler cannot work out which one on its own.
-        let result = store.update_hash(self.key, now, |hash| -> Result<Integer, Reply> {
-            let current = match hash.get(&self.field) {
-                None => Integer::from(0),
-                // Not `not_integer_reply`: real Redis words it differently for a stored value.
-                Some(bytes) => Integer::parse(&bytes)
-                    .ok_or_else(|| Reply::Error(b"ERR hash value is not an integer".to_vec()))?,
-            };
-            let result = current.checked_add(self.delta).ok_or_else(overflow_reply)?;
-            hash.set(self.field, result.to_bytes());
-            Ok(result)
+        let result = store.update_hash(self.key, now, |hash| {
+            let result = increment(hash, self.field, self.delta);
+            Update::changed_if(result.is_ok(), result)
         });
         // Two layers: the outer `?` is a key of another type, the inner one a field that
         // cannot be incremented. Either way the hash is left as it was.
         Ok(Reply::Integer(result??.get()))
     }
+}
+
+/// Adds `delta` to the integer in `field` (0 if missing) and returns the sum. On failure,
+/// leaves `field` as it was.
+fn increment(hash: &mut Hash, field: Vec<u8>, delta: Integer) -> Result<Integer, Reply> {
+    let current = match hash.get(&field) {
+        None => Integer::from(0),
+        // Not `not_integer_reply`: real Redis words it differently for a stored value.
+        Some(bytes) => Integer::parse(&bytes)
+            .ok_or_else(|| Reply::Error(b"ERR hash value is not an integer".to_vec()))?,
+    };
+    let result = current.checked_add(delta).ok_or_else(overflow_reply)?;
+    hash.set(field, result.to_bytes());
+    Ok(result)
 }
 
 #[cfg(test)]
