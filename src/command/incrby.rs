@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, not_integer_reply, wrong_args_reply};
+use super::{CommandSpec, not_integer_reply, overflow_reply, wrong_args_reply};
 use crate::{
     integer::Integer,
     reply::Reply,
@@ -48,9 +48,7 @@ pub(super) fn increment(
         // borrow of `store` before the write below needs it again.
         Some(value) => value.as_str()?.to_integer().ok_or_else(not_integer_reply)?,
     };
-    let result = current
-        .checked_add(delta)
-        .ok_or_else(|| Reply::Error(b"ERR increment or decrement would overflow".to_vec()))?;
+    let result = current.checked_add(delta).ok_or_else(overflow_reply)?;
     store.set_keeping_deadline(key, Value::Str(Str::new(result.to_bytes())), now);
     Ok(Reply::Integer(result.get()))
 }
@@ -76,7 +74,10 @@ mod tests {
             reply_in(&mut store, &[b"incrby", b"n", b"-20"]),
             Reply::Integer(-10)
         );
-        assert_eq!(reply_in(&mut store, &[b"GET", b"n"]), Reply::Bulk(b"-10".to_vec()));
+        assert_eq!(
+            reply_in(&mut store, &[b"GET", b"n"]),
+            Reply::Bulk(b"-10".to_vec())
+        );
     }
 
     #[test]
@@ -88,14 +89,20 @@ mod tests {
             reply_at(&mut store, now, &[b"INCRBY", b"k", b"1"]),
             Reply::Integer(6)
         );
-        assert_eq!(reply_at(&mut store, now, &[b"TTL", b"k"]), Reply::Integer(100));
+        assert_eq!(
+            reply_at(&mut store, now, &[b"TTL", b"k"]),
+            Reply::Integer(100)
+        );
 
         let later = now + Duration::from_secs(100);
         assert_eq!(
             reply_at(&mut store, later, &[b"INCRBY", b"k", b"1"]),
             Reply::Integer(1)
         );
-        assert_eq!(reply_at(&mut store, later, &[b"TTL", b"k"]), Reply::Integer(-1));
+        assert_eq!(
+            reply_at(&mut store, later, &[b"TTL", b"k"]),
+            Reply::Integer(-1)
+        );
     }
 
     #[test]
@@ -106,10 +113,19 @@ mod tests {
         for value in [&b"abc"[..], b"05", b"", b"1.5"] {
             reply_in(&mut store, &[b"SET", b"k", value]);
             assert_eq!(reply_in(&mut store, &[b"INCRBY", b"k", b"1"]), not_integer);
-            assert_eq!(reply_in(&mut store, &[b"GET", b"k"]), Reply::Bulk(value.to_vec()));
+            assert_eq!(
+                reply_in(&mut store, &[b"GET", b"k"]),
+                Reply::Bulk(value.to_vec())
+            );
         }
-        assert_eq!(reply_in(&mut store, &[b"INCRBY", b"new", b"x"]), not_integer);
-        assert_eq!(reply_in(&mut store, &[b"EXISTS", b"new"]), Reply::Integer(0));
+        assert_eq!(
+            reply_in(&mut store, &[b"INCRBY", b"new", b"x"]),
+            not_integer
+        );
+        assert_eq!(
+            reply_in(&mut store, &[b"EXISTS", b"new"]),
+            Reply::Integer(0)
+        );
     }
 
     #[test]

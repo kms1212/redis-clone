@@ -187,6 +187,11 @@ fn not_integer_reply() -> Reply {
     Reply::Error(b"ERR value is not an integer or out of range".to_vec())
 }
 
+/// For an increment whose result does not fit in 64 bits.
+fn overflow_reply() -> Reply {
+    Reply::Error(b"ERR increment or decrement would overflow".to_vec())
+}
+
 /// What real Redis replies when a key holds another type than the command works on. Note
 /// the prefix: WRONGTYPE, not ERR.
 ///
