@@ -10,7 +10,7 @@ pub(crate) use deadline::{Deadline, TimeUnit};
 use waiters::Waiters;
 pub(crate) use waiters::{Responder, Wait};
 
-use crate::value::{End, List, Value, WrongType};
+use crate::value::{Collection, End, List, Value, WrongType};
 
 /// What is stored under one key.
 struct Entry {
@@ -84,47 +84,65 @@ impl Store {
     }
 
     /// Runs `update` on the list under `key` and returns what it returns. This is the only
-    /// way to change a list, so three rules about list keys hold for every command:
-    /// - a missing or expired key starts as an empty list, without a deadline;
-    /// - a list created for a key that clients wait on (BLPOP) is recorded as ready, and
-    ///   they are served once the command is done (`take_ready_key`);
-    /// - a list left empty is removed. An empty list never stays in the store.
+    /// way to change a list. It follows the rules of `update_collection`, plus one: a list
+    /// created for a key that clients wait on (BLPOP) is recorded as ready, and they are
+    /// served once the command is done (`take_ready_key`).
     ///
     /// A list that already exists has nobody waiting on it: a client that came while it held
     /// elements took one instead of waiting, and a list's arrival serves the waiters until
     /// either they or the elements run out.
-    ///
-    /// A live list keeps its deadline. If the key holds another type, `update` does not run.
-    ///
-    /// `update` is a closure: the caller passes in the code to run on the list. `FnOnce`
-    /// means it is called at most once, so it may move values (the elements to push) out of
-    /// its surroundings. `R` is whatever that closure returns, chosen by each caller.
     pub(crate) fn update_list<R>(
         &mut self,
         key: Vec<u8>,
         now: Instant,
         update: impl FnOnce(&mut List) -> R,
     ) -> Result<R, WrongType> {
+        // A copy, made only when someone waits: `update_collection` takes the key itself.
+        let ready_key =
+            (self.waiters.is_waited_on(&key) && !self.contains(&key, now)).then(|| key.clone());
+        let result = self.update_collection(key, now, update)?;
+        if let Some(key) = ready_key
+            && self.contains(&key, now)
+        {
+            self.ready_keys.push_back(key);
+        }
+        Ok(result)
+    }
+
+    /// Runs `update` on the collection (list, hash) under `key` and returns what it returns.
+    /// Every change to a collection goes through here, so these rules hold for every command:
+    /// - a missing or expired key starts as an empty collection, without a deadline;
+    /// - a collection left empty is removed. An empty one never stays in the store.
+    ///
+    /// A live collection keeps its deadline. If the key holds another type, `update` does
+    /// not run.
+    ///
+    /// `update` is a closure: the caller passes in the code to run on the collection.
+    /// `FnOnce` means it is called at most once, so it may move values (the elements to push)
+    /// out of its surroundings. `R` is whatever that closure returns, chosen by each caller.
+    /// `C` is the collection type, which the caller picks by the closure's argument type.
+    fn update_collection<C: Collection, R>(
+        &mut self,
+        key: Vec<u8>,
+        now: Instant,
+        update: impl FnOnce(&mut C) -> R,
+    ) -> Result<R, WrongType> {
         let Some(entry) = self.live_entry(&key, now) else {
-            let mut list = List::default();
-            let result = update(&mut list);
-            if !list.is_empty() {
-                if self.waiters.is_waited_on(&key) {
-                    // A copy: `entries` below takes the key itself.
-                    self.ready_keys.push_back(key.clone());
-                }
+            let mut collection = C::default();
+            let result = update(&mut collection);
+            if !collection.is_empty() {
                 let entry = Entry {
-                    value: Value::List(list),
+                    value: collection.into_value(),
                     deadline: None,
                 };
                 self.entries.insert(key, entry);
             }
             return Ok(result);
         };
-        let list = entry.value.as_list_mut()?;
-        let result = update(list);
-        // `list` borrows from `self`; it is last used here, so `self` is free again below.
-        if list.is_empty() {
+        let collection = C::from_value_mut(&mut entry.value)?;
+        let result = update(collection);
+        // `collection` borrows from `self`; it is last used here, so `self` is free below.
+        if collection.is_empty() {
             self.remove_entry(&key);
         }
         Ok(result)

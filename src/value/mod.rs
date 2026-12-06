@@ -17,6 +17,18 @@ pub(crate) enum Value {
 #[derive(Debug, PartialEq)]
 pub(crate) struct WrongType;
 
+/// A value type that holds other values (a list, a hash). For these, empty means missing:
+/// a command may start one from nothing, and one left empty is removed with its key.
+/// `Store::update_collection` keeps those rules once for every such type.
+///
+/// `Default` is the empty value a missing key starts as.
+pub(crate) trait Collection: Default {
+    fn is_empty(&self) -> bool;
+    /// The value of this type held by `value`, or `WrongType`.
+    fn from_value_mut(value: &mut Value) -> Result<&mut Self, WrongType>;
+    fn into_value(self) -> Value;
+}
+
 /// A command says which type it works on by calling one of these, and gets `WrongType`
 /// when the key holds something else. There is no way to the data that skips the check.
 ///

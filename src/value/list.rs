@@ -1,5 +1,7 @@
 use std::collections::VecDeque;
 
+use super::{Collection, Value, WrongType};
+
 /// Which end of a list a command works on.
 #[derive(Clone, Copy)]
 pub(crate) enum End {
@@ -57,9 +59,19 @@ impl List {
     pub(crate) fn len(&self) -> usize {
         self.0.len()
     }
+}
 
-    pub(crate) fn is_empty(&self) -> bool {
+impl Collection for List {
+    fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    fn from_value_mut(value: &mut Value) -> Result<&mut Self, WrongType> {
+        value.as_list_mut()
+    }
+
+    fn into_value(self) -> Value {
+        Value::List(self)
     }
 }
 
