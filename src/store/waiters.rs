@@ -40,7 +40,7 @@ pub(crate) struct Waiters {
     waiters: HashMap<u64, Waiter>,
     /// Per key, the waiters in the order they arrived: the front one is served first.
     queues: HashMap<Vec<u8>, VecDeque<u64>>,
-    /// Waiters that have a deadline, earliest first (the same idea as `Store::deadlines`).
+    /// Waiters that have a deadline, earliest first (the same idea as `Keyspace::deadlines`).
     deadlines: BTreeSet<(Deadline, u64)>,
 }
 

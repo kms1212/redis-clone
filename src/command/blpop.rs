@@ -41,7 +41,7 @@ pub(super) fn parse_blocking_pop(
 }
 
 /// Pops from `end` of the first key, left to right, that holds a list, and replies with the
-/// key and the element. If none does, the client waits for one (see `Store::wait`).
+/// key and the element. If none does, the client waits for one (see `Waiters::add`).
 /// BLPOP and BRPOP only decide the end.
 ///
 /// A key of another type stops the search with WRONGTYPE, even if a later key holds a list:

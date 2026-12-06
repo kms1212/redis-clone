@@ -22,7 +22,7 @@ pub(crate) struct WrongType;
 
 /// A value type that holds other values (a list, a hash). For these, empty means missing:
 /// a command may start one from nothing, and one left empty is removed with its key.
-/// `Store::update_collection` keeps those rules once for every such type.
+/// `Keyspace::update_collection` keeps those rules once for every such type.
 ///
 /// `Default` is the empty value a missing key starts as.
 pub(crate) trait Collection: Default {
