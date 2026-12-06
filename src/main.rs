@@ -34,24 +34,27 @@ impl Config {
 
         let mut args = env::args().skip(1);
         while let Some(option) = args.next() {
-            let value = args.next().ok_or(Error::InvalidRequest)?;
+            let value = args
+                .next()
+                .ok_or_else(|| Error::InvalidArgument(format!("{option} needs a value")))?;
+            let invalid = || Error::InvalidArgument(format!("{option}: invalid value '{value}'"));
             match option.as_str() {
-                "--bind" => config.bind = value.parse().map_err(|_| Error::InvalidRequest)?,
-                "--port" => config.port = value.parse().map_err(|_| Error::InvalidRequest)?,
+                "--bind" => config.bind = value.parse().map_err(|_| invalid())?,
+                "--port" => config.port = value.parse().map_err(|_| invalid())?,
                 "--max-message-bytes" => {
-                    config.limits.message_bytes =
-                        value.parse().map_err(|_| Error::InvalidRequest)?;
+                    config.limits.message_bytes = value.parse().map_err(|_| invalid())?;
                 }
                 "--max-header-bytes" => {
-                    config.limits.header_bytes =
-                        value.parse().map_err(|_| Error::InvalidRequest)?;
+                    config.limits.header_bytes = value.parse().map_err(|_| invalid())?;
                 }
-                _ => return Err(Error::InvalidRequest),
+                _ => return Err(Error::InvalidArgument(format!("unknown option {option}"))),
             }
         }
 
         if config.limits.header_bytes == 0 {
-            return Err(Error::InvalidRequest);
+            return Err(Error::InvalidArgument(
+                "--max-header-bytes must be at least 1".to_string(),
+            ));
         }
         Ok(config)
     }

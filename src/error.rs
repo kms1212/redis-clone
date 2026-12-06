@@ -7,6 +7,8 @@ pub(crate) enum Error {
     Io(io::Error),
     /// Malformed input we do not report to the client; the connection is just closed.
     InvalidRequest,
+    /// A command-line argument the server cannot start with. Holds what was wrong.
+    InvalidArgument(String),
     /// Reported to the client as `-ERR Protocol error: ...`, then the connection is closed.
     Protocol(ProtocolError),
     /// The task that owns the store is gone, so no command can run. Only a bug stops it.
@@ -62,6 +64,7 @@ impl fmt::Display for Error {
         match self {
             Self::Io(error) => write!(formatter, "{error}"),
             Self::InvalidRequest => write!(formatter, "invalid request"),
+            Self::InvalidArgument(problem) => write!(formatter, "invalid argument: {problem}"),
             Self::Protocol(error) => write!(formatter, "protocol error: {error}"),
             Self::DbStopped => write!(formatter, "store task stopped"),
         }
