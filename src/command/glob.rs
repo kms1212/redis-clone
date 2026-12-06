@@ -6,7 +6,14 @@
 /// without a limit a pattern of many stars could overflow the stack.
 const MAX_DEPTH: usize = 1000;
 
-pub(super) fn matches(pattern: &[u8], string: &[u8]) -> bool {
+/// Whether `key` matches `pattern`, as KEYS and SCAN MATCH decide it: `*` alone matches
+/// every key without looking, as in real Redis. The glob rules alone would not match the
+/// empty key with it.
+pub(super) fn matches_key(pattern: &[u8], key: &[u8]) -> bool {
+    pattern == b"*" || matches(pattern, key)
+}
+
+fn matches(pattern: &[u8], string: &[u8]) -> bool {
     let mut give_up = false;
     match_from(pattern, string, 0, &mut give_up)
 }

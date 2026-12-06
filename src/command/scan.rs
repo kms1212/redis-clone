@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use super::{
-    CommandSpec, ParseError, arity_error, keys::matches_all_or, not_integer_reply,
+    CommandSpec, ParseError, arity_error, glob, not_integer_reply,
     syntax_error_reply,
 };
 use crate::{integer::Integer, reply::Reply, store::Store};
@@ -62,7 +62,7 @@ impl CommandSpec for Scan {
             .filter(|key| {
                 self.pattern
                     .as_ref()
-                    .is_none_or(|pattern| matches_all_or(pattern, key))
+                    .is_none_or(|pattern| glob::matches_key(pattern, key))
             })
             .map(Reply::Bulk)
             .collect();

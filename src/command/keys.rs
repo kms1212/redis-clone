@@ -20,17 +20,11 @@ impl CommandSpec for Keys {
     fn execute(self, store: &mut Store, now: Instant) -> Result<Reply, Reply> {
         let keys = store
             .keys(now)
-            .filter(|key| matches_all_or(&self.pattern, key))
+            .filter(|key| glob::matches_key(&self.pattern, key))
             .map(|key| Reply::Bulk(key.to_vec()))
             .collect();
         Ok(Reply::Array(keys))
     }
-}
-
-/// `*` alone matches every key without looking, as in real Redis. The glob rules alone
-/// would not match the empty key with it.
-pub(super) fn matches_all_or(pattern: &[u8], key: &[u8]) -> bool {
-    pattern == b"*" || glob::matches(pattern, key)
 }
 
 #[cfg(test)]
