@@ -28,7 +28,7 @@ impl Watchers {
         id
     }
 
-    pub(crate) fn watch(&mut self, client: ClientId, key: Vec<u8>) {
+    pub(super) fn watch(&mut self, client: ClientId, key: Vec<u8>) {
         // Each map owns its own copy of the key.
         self.clients_of
             .entry(key.clone())
@@ -38,20 +38,20 @@ impl Watchers {
     }
 
     /// Called on every write to `key`: whoever watches it will find its EXEC refused.
-    pub(crate) fn touch(&mut self, key: &[u8]) {
+    pub(super) fn touch(&mut self, key: &[u8]) {
         if let Some(clients) = self.clients_of.get(key) {
             self.broken.extend(clients);
         }
     }
 
-    pub(crate) fn keys_of(&self, client: ClientId) -> Vec<Vec<u8>> {
+    pub(super) fn keys_of(&self, client: ClientId) -> Vec<Vec<u8>> {
         self.keys_of
             .get(&client)
             .map(|keys| keys.iter().cloned().collect())
             .unwrap_or_default()
     }
 
-    pub(crate) fn is_broken(&self, client: ClientId) -> bool {
+    pub(super) fn is_broken(&self, client: ClientId) -> bool {
         self.broken.contains(&client)
     }
 

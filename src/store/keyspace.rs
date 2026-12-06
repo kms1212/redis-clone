@@ -86,7 +86,7 @@ pub(crate) struct Keyspace<O> {
 }
 
 impl<O: Observer> Keyspace<O> {
-    pub(crate) fn observer_mut(&mut self) -> &mut O {
+    pub(super) fn observer_mut(&mut self) -> &mut O {
         &mut self.observer
     }
 

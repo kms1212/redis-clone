@@ -58,7 +58,7 @@ impl Waiters {
         self.waiters.insert(id, Waiter { wait, respond });
     }
 
-    pub(crate) fn is_waited_on(&self, key: &[u8]) -> bool {
+    pub(super) fn is_waited_on(&self, key: &[u8]) -> bool {
         self.queues.contains_key(key)
     }
 

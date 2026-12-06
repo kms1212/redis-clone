@@ -12,7 +12,8 @@ use std::time::Instant;
 
 pub(crate) use clients::Clients;
 pub(crate) use deadline::{Deadline, TimeUnit};
-pub(crate) use keyspace::{Keyspace, Observer, Update};
+use keyspace::Observer;
+pub(crate) use keyspace::{Keyspace, Update};
 pub(crate) use waiters::Wait;
 pub(crate) use watchers::ClientId;
 
