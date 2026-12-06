@@ -92,8 +92,8 @@ fn served(key: Vec<u8>, element: Vec<u8>) -> Reply {
 /// command (after a whole EXEC, not each command in it), as in real Redis, so a command's
 /// own reply (say, RPUSH's new length) is from before the waiters took their elements.
 pub(super) fn serve_waiters(store: &mut Store, now: Instant) {
-    while let Some(key) = store.take_ready_key() {
-        while let Some(end) = store.next_waiter_end(&key) {
+    while let Some(key) = store.clients().take_ready_key() {
+        while let Some(end) = store.clients().waiters.next_end(&key) {
             // Stops when the list runs out. `Err` cannot happen: the key was just given a list.
             let Ok(Some(element)) = store.update_list(key.clone(), now, |list| {
                 let element = list.pop(end);
@@ -101,7 +101,7 @@ pub(super) fn serve_waiters(store: &mut Store, now: Instant) {
             }) else {
                 break;
             };
-            let Some(respond) = store.take_next_waiter(&key) else {
+            let Some(respond) = store.clients().waiters.take_next(&key) else {
                 break;
             };
             // `send` fails when the client is gone (it disconnected while waiting) and hands
@@ -120,7 +120,7 @@ pub(super) fn serve_waiters(store: &mut Store, now: Instant) {
 
 /// Replies with a null array to every waiting client whose deadline has passed.
 pub(crate) fn time_out_waiters(store: &mut Store, now: Instant) {
-    for respond in store.take_timed_out_waiters(now) {
+    for respond in store.clients().waiters.take_timed_out(now) {
         // Fails only if the client is gone too; then there is nobody to tell.
         let _ = respond.send(Reply::NullArray);
     }
@@ -362,7 +362,7 @@ mod tests {
     ) -> oneshot::Receiver<Reply> {
         let (respond, reply) = oneshot::channel();
         let keys = keys.iter().map(|key| key.to_vec()).collect();
-        store.wait(
+        store.clients().waiters.add(
             Wait {
                 keys,
                 end,
@@ -439,13 +439,13 @@ mod tests {
         let deadline = Deadline::after(1, TimeUnit::Seconds, now);
         let mut store = Store::default();
         let mut reply = wait(&mut store, &[b"q"], End::Left, deadline);
-        assert_eq!(store.next_waiter_deadline(), deadline);
+        assert_eq!(store.clients().waiters.next_deadline(), deadline);
 
         time_out_waiters(&mut store, now + Duration::from_millis(999));
         assert_eq!(reply.try_recv(), Err(TryRecvError::Empty));
         time_out_waiters(&mut store, now + Duration::from_secs(1));
         assert_eq!(reply.try_recv(), Ok(Reply::NullArray));
-        assert_eq!(store.next_waiter_deadline(), None);
+        assert_eq!(store.clients().waiters.next_deadline(), None);
         // Timed out means no longer waiting: a later push is not taken.
         reply_in(&mut store, &[b"RPUSH", b"q", b"x"]);
         assert_eq!(reply_in(&mut store, &[b"LLEN", b"q"]), Reply::Integer(1));
@@ -458,7 +458,7 @@ mod tests {
         let mut reply = wait(&mut store, &[b"q"], End::Left, deadline);
         reply_in(&mut store, &[b"RPUSH", b"q", b"x"]);
         assert_eq!(reply.try_recv(), served(b"q", b"x"));
-        assert_eq!(store.next_waiter_deadline(), None);
+        assert_eq!(store.clients().waiters.next_deadline(), None);
     }
 
     #[test]
@@ -466,7 +466,7 @@ mod tests {
         let mut store = Store::default();
         let deadline = Deadline::after(10, TimeUnit::Seconds, Instant::now());
         drop(wait(&mut store, &[b"q"], End::Left, deadline));
-        store.remove_departed_waiters();
-        assert_eq!(store.next_waiter_deadline(), None);
+        store.clients().waiters.remove_departed();
+        assert_eq!(store.clients().waiters.next_deadline(), None);
     }
 }

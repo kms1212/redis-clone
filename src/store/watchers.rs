@@ -11,7 +11,7 @@ pub(crate) struct ClientId(u64);
 /// EXEC and UNWATCH). `unwatch` is the only way out, and it clears both, so a client is in
 /// `clients_of[k]` exactly when `k` is in `keys_of[client]`.
 #[derive(Default)]
-pub(super) struct Watchers {
+pub(crate) struct Watchers {
     /// Never reused, so a stale id cannot point at a newer client.
     next_id: u64,
     clients_of: HashMap<Vec<u8>, HashSet<ClientId>>,
@@ -22,13 +22,13 @@ pub(super) struct Watchers {
 }
 
 impl Watchers {
-    pub(super) fn new_client(&mut self) -> ClientId {
+    pub(crate) fn new_client(&mut self) -> ClientId {
         let id = ClientId(self.next_id);
         self.next_id += 1;
         id
     }
 
-    pub(super) fn watch(&mut self, client: ClientId, key: Vec<u8>) {
+    pub(crate) fn watch(&mut self, client: ClientId, key: Vec<u8>) {
         // Each map owns its own copy of the key.
         self.clients_of
             .entry(key.clone())
@@ -38,35 +38,25 @@ impl Watchers {
     }
 
     /// Called on every write to `key`: whoever watches it will find its EXEC refused.
-    pub(super) fn touch(&mut self, key: &[u8]) {
+    pub(crate) fn touch(&mut self, key: &[u8]) {
         if let Some(clients) = self.clients_of.get(key) {
             self.broken.extend(clients);
         }
     }
 
-    /// Called before every key is removed at once (FLUSHALL): only keys that exist count
-    /// as written, as in real Redis.
-    pub(super) fn touch_all(&mut self, exists: impl Fn(&[u8]) -> bool) {
-        for (key, clients) in &self.clients_of {
-            if exists(key) {
-                self.broken.extend(clients);
-            }
-        }
-    }
-
-    pub(super) fn keys_of(&self, client: ClientId) -> Vec<Vec<u8>> {
+    pub(crate) fn keys_of(&self, client: ClientId) -> Vec<Vec<u8>> {
         self.keys_of
             .get(&client)
             .map(|keys| keys.iter().cloned().collect())
             .unwrap_or_default()
     }
 
-    pub(super) fn is_broken(&self, client: ClientId) -> bool {
+    pub(crate) fn is_broken(&self, client: ClientId) -> bool {
         self.broken.contains(&client)
     }
 
     /// Forgets every key `client` watches.
-    pub(super) fn unwatch(&mut self, client: ClientId) {
+    pub(crate) fn unwatch(&mut self, client: ClientId) {
         self.broken.remove(&client);
         for key in self.keys_of.remove(&client).unwrap_or_default() {
             if let Some(clients) = self.clients_of.get_mut(&key) {
@@ -122,16 +112,5 @@ mod tests {
         watchers.unwatch(b);
         assert!(watchers.clients_of.is_empty());
         assert!(watchers.keys_of.is_empty());
-    }
-
-    #[test]
-    fn touch_all_breaks_only_watchers_of_existing_keys() {
-        let mut watchers = Watchers::default();
-        let (a, b) = (watchers.new_client(), watchers.new_client());
-        watchers.watch(a, b"there".to_vec());
-        watchers.watch(b, b"missing".to_vec());
-        watchers.touch_all(|key| key == b"there");
-        assert!(watchers.is_broken(a));
-        assert!(!watchers.is_broken(b));
     }
 }

@@ -34,7 +34,7 @@ struct Waiter {
 /// (`waiters`). `remove` is the only way out, and it clears all three, so a waiter is in
 /// `queues` and `deadlines` exactly while it is in `waiters`.
 #[derive(Default)]
-pub(super) struct Waiters {
+pub(crate) struct Waiters {
     /// Never reused, so a stale id cannot point at a newer waiter.
     next_id: u64,
     waiters: HashMap<u64, Waiter>,
@@ -45,7 +45,7 @@ pub(super) struct Waiters {
 }
 
 impl Waiters {
-    pub(super) fn add(&mut self, wait: Wait, respond: Responder) {
+    pub(crate) fn add(&mut self, wait: Wait, respond: Responder) {
         let id = self.next_id;
         self.next_id += 1;
         for key in &wait.keys {
@@ -58,24 +58,24 @@ impl Waiters {
         self.waiters.insert(id, Waiter { wait, respond });
     }
 
-    pub(super) fn is_waited_on(&self, key: &[u8]) -> bool {
+    pub(crate) fn is_waited_on(&self, key: &[u8]) -> bool {
         self.queues.contains_key(key)
     }
 
     /// The end of the list that the longest-waiting client on `key` takes from.
-    pub(super) fn next_end(&self, key: &[u8]) -> Option<End> {
+    pub(crate) fn next_end(&self, key: &[u8]) -> Option<End> {
         let id = self.queues.get(key)?.front()?;
         self.waiters.get(id).map(|waiter| waiter.wait.end)
     }
 
     /// Takes the longest-waiting client on `key`. It stops waiting on every key it gave.
-    pub(super) fn take_next(&mut self, key: &[u8]) -> Option<Responder> {
+    pub(crate) fn take_next(&mut self, key: &[u8]) -> Option<Responder> {
         let &id = self.queues.get(key)?.front()?;
         self.remove(id).map(|waiter| waiter.respond)
     }
 
     /// Takes every client whose deadline has passed.
-    pub(super) fn take_timed_out(&mut self, now: Instant) -> Vec<Responder> {
+    pub(crate) fn take_timed_out(&mut self, now: Instant) -> Vec<Responder> {
         let mut timed_out = Vec::new();
         while let Some(&(deadline, id)) = self.deadlines.first()
             && deadline.is_passed(now)
@@ -88,13 +88,13 @@ impl Waiters {
     }
 
     /// The earliest deadline of any waiter, so the store's owner knows when to wake up.
-    pub(super) fn next_deadline(&self) -> Option<Deadline> {
+    pub(crate) fn next_deadline(&self) -> Option<Deadline> {
         self.deadlines.first().map(|&(deadline, _)| deadline)
     }
 
     /// Forgets waiters whose clients disconnected. Without this, a client gone while
     /// waiting forever on a key nobody pushes to would stay in memory forever.
-    pub(super) fn remove_departed(&mut self) {
+    pub(crate) fn remove_departed(&mut self) {
         let departed: Vec<u64> = self
             .waiters
             .iter()

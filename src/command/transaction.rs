@@ -70,7 +70,7 @@ pub(crate) fn exec(
     now: Instant,
 ) -> Reply {
     let broken = store.watch_broken(client, now);
-    store.unwatch(client);
+    store.clients().watchers.unwatch(client);
     if broken {
         return Reply::NullArray;
     }
@@ -148,7 +148,7 @@ mod tests {
         let now = Instant::now();
         for (setup, write, broken) in cases {
             let mut store = Store::default();
-            let client = store.new_client();
+            let client = store.clients().watchers.new_client();
             reply_at(&mut store, now, &words(setup));
             store.watch(client, vec![b"k".to_vec()], now);
             reply_at(&mut store, now, &words(write));
@@ -165,7 +165,7 @@ mod tests {
         let now = Instant::now();
         let later = now + Duration::from_secs(1);
         let mut store = Store::default();
-        let client = store.new_client();
+        let client = store.clients().watchers.new_client();
         reply_at(&mut store, now, &words("SET k 1 PX 500"));
         store.watch(client, vec![b"k".to_vec()], now);
         // Nothing has removed it yet: EXEC itself has to notice.
@@ -195,7 +195,7 @@ mod tests {
     fn exec_forgets_the_watched_keys_either_way() {
         let now = Instant::now();
         let mut store = Store::default();
-        let client = store.new_client();
+        let client = store.clients().watchers.new_client();
         for write_first in [false, true] {
             store.watch(client, vec![b"k".to_vec()], now);
             if write_first {
@@ -214,7 +214,7 @@ mod tests {
     fn exec_runs_everything_and_rolls_nothing_back() {
         let now = Instant::now();
         let mut store = Store::default();
-        let client = store.new_client();
+        let client = store.clients().watchers.new_client();
         let queued = queue(&[
             "SET a 1",
             "LPUSH a x",
@@ -245,7 +245,7 @@ mod tests {
     fn a_refused_watch_runs_nothing() {
         let now = Instant::now();
         let mut store = Store::default();
-        let client = store.new_client();
+        let client = store.clients().watchers.new_client();
         store.watch(client, vec![b"k".to_vec()], now);
         reply_in(&mut store, &words("SET k 1"));
         assert_eq!(

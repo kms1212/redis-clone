@@ -100,14 +100,14 @@ impl Db {
 fn handle(store: &mut Store, request: Request, now: Instant) {
     match request {
         Request::Connect(respond) => {
-            let _ = respond.send(store.new_client());
+            let _ = respond.send(store.clients().watchers.new_client());
         }
         Request::Execute(command, respond) => match command.execute(store, now) {
             Outcome::Reply(reply) => {
                 let _ = respond.send(reply);
             }
             // The reply channel goes to the store, which answers later.
-            Outcome::Wait(wait) => store.wait(wait, respond),
+            Outcome::Wait(wait) => store.clients().waiters.add(wait, respond),
         },
         Request::Watch(client, keys, respond) => {
             store.watch(client, keys, now);
@@ -117,7 +117,7 @@ fn handle(store: &mut Store, request: Request, now: Instant) {
             let _ = respond.send(exec(store, client, queued, now));
         }
         Request::Unwatch(client, respond) => {
-            store.unwatch(client);
+            store.clients().watchers.unwatch(client);
             let _ = respond.send(());
         }
     }
@@ -130,7 +130,7 @@ async fn run(mut requests: mpsc::Receiver<Request>) {
     // If a cycle runs late, just wait a full period again instead of firing a burst to catch up.
     expiry.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
-        let next_timeout = store.next_waiter_deadline();
+        let next_timeout = store.clients().waiters.next_deadline();
         // Waits for whichever comes first: the next command, the next expiry cycle, or a
         // waiting client's timeout.
         select! {
@@ -145,7 +145,7 @@ async fn run(mut requests: mpsc::Receiver<Request>) {
                 // Removes expired keys that nobody reads, which lazy expiry alone would keep
                 // in memory forever.
                 store.remove_expired(Instant::now());
-                store.remove_departed_waiters();
+                store.clients().waiters.remove_departed();
             }
             // `if` turns this branch off while nobody waits with a timeout. Without a
             // deadline there is nothing to sleep until, hence the placeholder `now`.
