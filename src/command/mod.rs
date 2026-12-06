@@ -169,6 +169,19 @@ fn one_arg(args: Vec<Vec<u8>>, name: &[u8]) -> Result<Vec<u8>, Reply> {
     }
 }
 
+/// The key and the rest of the arguments, at least one (LPUSH's elements, for example).
+fn key_and_more(args: Vec<Vec<u8>>, name: &[u8]) -> Result<(Vec<u8>, Vec<Vec<u8>>), Reply> {
+    let mut args = args.into_iter();
+    let Some(key) = args.next() else {
+        return Err(wrong_args_reply(name));
+    };
+    let rest: Vec<_> = args.collect();
+    if rest.is_empty() {
+        return Err(wrong_args_reply(name));
+    }
+    Ok((key, rest))
+}
+
 /// For any argument that must be a Redis integer (see `Integer::parse`) and is not.
 fn not_integer_reply() -> Reply {
     Reply::Error(b"ERR value is not an integer or out of range".to_vec())

@@ -1,9 +1,6 @@
 use std::time::Instant;
 
-use super::{
-    CommandSpec,
-    lpush::{parse_push, push},
-};
+use super::{CommandSpec, key_and_more, lpush::push};
 use crate::{reply::Reply, store::Store, value::End};
 
 /// `RPUSH key element [element ...]`
@@ -16,7 +13,7 @@ impl CommandSpec for RPush {
     const NAME: &'static [u8] = b"RPUSH";
 
     fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
-        let (key, elements) = parse_push(args, Self::NAME)?;
+        let (key, elements) = key_and_more(args, Self::NAME)?;
         Ok(Self { key, elements })
     }
 

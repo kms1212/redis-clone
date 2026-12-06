@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, wrong_args_reply};
+use super::{CommandSpec, key_and_more};
 use crate::{reply::Reply, store::Store, value::End};
 
 /// `LPUSH key element [element ...]`
@@ -13,29 +13,13 @@ impl CommandSpec for LPush {
     const NAME: &'static [u8] = b"LPUSH";
 
     fn parse(args: Vec<Vec<u8>>) -> Result<Self, Reply> {
-        let (key, elements) = parse_push(args, Self::NAME)?;
+        let (key, elements) = key_and_more(args, Self::NAME)?;
         Ok(Self { key, elements })
     }
 
     fn execute(self, store: &mut Store, now: Instant) -> Result<Reply, Reply> {
         push(store, self.key, self.elements, End::Left, now)
     }
-}
-
-/// Splits the arguments of LPUSH / RPUSH into the key and at least one element.
-pub(super) fn parse_push(
-    args: Vec<Vec<u8>>,
-    name: &[u8],
-) -> Result<(Vec<u8>, Vec<Vec<u8>>), Reply> {
-    let mut args = args.into_iter();
-    let Some(key) = args.next() else {
-        return Err(wrong_args_reply(name));
-    };
-    let elements: Vec<_> = args.collect();
-    if elements.is_empty() {
-        return Err(wrong_args_reply(name));
-    }
-    Ok((key, elements))
 }
 
 /// Adds the elements one by one at `end` and replies with the new length. A missing key
