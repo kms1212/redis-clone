@@ -1,0 +1,65 @@
+# 세션 10: KEYS / SCAN / TYPE / DBSIZE
+# 키가 여럿인 KEYS·SCAN 결과는 진짜 Redis 해시 테이블 순서라 바이트로 맞출 수 없습니다.
+# 그래서 결과가 하나뿐인 패턴과 에러만 비교하고, "1만 개를 SCAN해도 누락 없음"은 cargo test에서 확인합니다.
+
+# TYPE: 상태 응답(+string). 없는 키는 none
+SET s v
+LPUSH l a
+HSET h f v
+TYPE s
+TYPE l
+TYPE h
+TYPE missing
+SET gone v PX 10
+SLEEP 0.05
+TYPE gone
+
+# KEYS 글롭: 결과가 하나가 되도록 고른 패턴
+SET hello 1
+SET hallo 2
+SET hxllo 3
+SET hllo 4
+SET heeeello 5
+KEYS h?llo*o
+KEYS h[a]l*
+KEYS hall?
+KEYS h[^ae]llo
+KEYS h[a-b]llo
+KEYS h[b-a]llo
+KEYS hee*o
+KEYS hll[o
+KEYS nomatch*
+KEYS h\allo
+
+# DBSIZE는 모든 키 수
+DBSIZE
+
+# SCAN: 키 하나만 남기고 끝까지 한 번에
+FLUSHALL
+SET only v
+SCAN 0
+SCAN 0 MATCH on*
+SCAN 0 MATCH nomatch
+SCAN 0 count 5 match only
+SCAN 0 MATCH x MATCH only
+SCAN +0
+SCAN 00
+
+# SCAN 에러: 커서가 먼저, 옵션은 왼쪽부터
+SCAN abc
+SCAN -1
+SCAN 18446744073709551616
+SCAN abc COUNT 0
+SCAN 0 COUNT x
+SCAN 0 COUNT 0
+SCAN 0 COUNT -1
+SCAN 0 COUNT
+SCAN 0 MATCH
+SCAN 0 NOPE 1
+
+# 인자 개수
+KEYS
+KEYS a b
+TYPE
+TYPE a b
+SCAN

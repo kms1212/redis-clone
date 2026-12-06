@@ -3,7 +3,7 @@ mod waiters;
 mod watchers;
 
 use std::{
-    collections::{BTreeSet, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     time::Instant,
 };
 
@@ -45,6 +45,8 @@ impl<R> Update<R> {
 struct Entry {
     value: Value,
     deadline: Option<Deadline>,
+    /// Where the key sits in `Store::order`, the order SCAN walks.
+    number: u64,
 }
 
 /// Every key, its value, and when it expires.
@@ -74,6 +76,12 @@ pub(crate) struct Store {
     /// Who watches which keys. Here for the same reason as `waiters`: every write passes
     /// through this type.
     watchers: Watchers,
+    /// Every key under the number it got when it was stored, so SCAN can resume from a
+    /// number. Holds `(n, k)` exactly when `entries[k].number == n`, like `deadlines`.
+    order: BTreeMap<u64, Vec<u8>>,
+    /// The number the next stored key gets. Never reused, so a key stored after a SCAN
+    /// passed a number lands after it. Starts at 1: cursor 0 is the start of a scan.
+    next_number: u64,
 }
 
 impl Store {
@@ -94,11 +102,7 @@ impl Store {
     pub(crate) fn set(&mut self, key: Vec<u8>, value: Value, deadline: Option<Deadline>) {
         self.remove_entry(&key);
         self.watchers.touch(&key);
-        if let Some(deadline) = deadline {
-            // The index needs a copy of its own: each collection owns the keys it holds.
-            self.deadlines.insert((deadline, key.clone()));
-        }
-        self.entries.insert(key, Entry { value, deadline });
+        self.insert_entry(key, value, deadline);
     }
 
     /// Replaces the value of a live key but keeps its deadline, unlike `set`. A missing or
@@ -111,13 +115,7 @@ impl Store {
                 entry.value = value;
             }
         } else {
-            self.entries.insert(
-                key,
-                Entry {
-                    value,
-                    deadline: None,
-                },
-            );
+            self.insert_entry(key, value, None);
         }
     }
 
@@ -186,11 +184,7 @@ impl Store {
                 self.watchers.touch(&key);
             }
             if !collection.is_empty() {
-                let entry = Entry {
-                    value: collection.into_value(),
-                    deadline: None,
-                };
-                self.entries.insert(key, entry);
+                self.insert_entry(key, collection.into_value(), None);
             }
             return Ok(result);
         };
@@ -319,6 +313,35 @@ impl Store {
             .map(|(key, _)| key.as_slice())
     }
 
+    /// Looks at up to `count` keys, starting at `cursor`, and returns the cursor to continue
+    /// from (0 once every key has been looked at) and those of them that have not expired.
+    /// Expired ones are removed on the way, as in real Redis.
+    ///
+    /// A key that exists for the whole scan is returned at least once: its number does not
+    /// change, and the cursor only moves forward. A key stored again during the scan gets a
+    /// new, larger number, so it may come twice, which real Redis allows too.
+    pub(crate) fn scan(&mut self, cursor: u64, count: usize, now: Instant) -> (u64, Vec<Vec<u8>>) {
+        // `count` plus one: the one past the end is where the next call starts.
+        let mut batch: Vec<(u64, Vec<u8>)> = self
+            .order
+            .range(cursor..)
+            .take(count.saturating_add(1))
+            .map(|(&number, key)| (number, key.clone()))
+            .collect();
+        let next = if batch.len() > count {
+            batch.pop().map_or(0, |(number, _)| number)
+        } else {
+            0
+        };
+        // Copies, because checking a key for expiry needs `self` mutably.
+        let keys = batch
+            .into_iter()
+            .map(|(_, key)| key)
+            .filter(|key| self.contains(key, now))
+            .collect();
+        (next, keys)
+    }
+
     /// Number of keys, counting expired ones not removed yet. Real Redis counts them too.
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
@@ -329,6 +352,7 @@ impl Store {
         self.watchers.touch_all(|key| entries.contains_key(key));
         self.entries.clear();
         self.deadlines.clear();
+        self.order.clear();
     }
 
     /// Removes every key whose deadline has passed (active expiry). Looks only at the front
@@ -339,8 +363,10 @@ impl Store {
             .first()
             .is_some_and(|(deadline, _)| deadline.is_passed(now))
         {
-            if let Some((_, key)) = self.deadlines.pop_first() {
-                self.entries.remove(&key);
+            if let Some((_, key)) = self.deadlines.pop_first()
+                && let Some(entry) = self.entries.remove(&key)
+            {
+                self.order.remove(&entry.number);
                 self.watchers.touch(&key);
             }
         }
@@ -365,10 +391,28 @@ impl Store {
         // remove_entry hands back the stored key, so the index lookup needs no new copy.
         let (key, entry) = self.entries.remove_entry(key)?;
         self.watchers.touch(&key);
+        self.order.remove(&entry.number);
         if let Some(deadline) = entry.deadline {
             self.deadlines.remove(&(deadline, key));
         }
         Some(entry)
+    }
+
+    /// Stores a key that is not in `entries`, and lists it in every index.
+    fn insert_entry(&mut self, key: Vec<u8>, value: Value, deadline: Option<Deadline>) {
+        self.next_number += 1;
+        let number = self.next_number;
+        // Each index needs a copy of its own: each collection owns the keys it holds.
+        self.order.insert(number, key.clone());
+        if let Some(deadline) = deadline {
+            self.deadlines.insert((deadline, key.clone()));
+        }
+        let entry = Entry {
+            value,
+            deadline,
+            number,
+        };
+        self.entries.insert(key, entry);
     }
 }
 
@@ -555,6 +599,48 @@ mod tests {
         assert_eq!(result, Err(WrongType));
         assert!(!ran);
         assert_eq!(store.get(b"s", now), Some(&string(b"v")));
+    }
+
+    #[test]
+    fn the_scan_order_lists_exactly_the_stored_keys() {
+        let now = Instant::now();
+        let mut store = Store::default();
+        let in_order = |store: &Store| {
+            let mut listed: Vec<&[u8]> = store.order.values().map(Vec::as_slice).collect();
+            listed.sort();
+            let mut stored: Vec<&[u8]> = store.entries.keys().map(Vec::as_slice).collect();
+            stored.sort();
+            listed == stored
+                && store
+                    .order
+                    .iter()
+                    .all(|(number, key)| store.entries[key].number == *number)
+        };
+        store.set(b"a".to_vec(), string(b"1"), in_ten_seconds(now));
+        store.set(b"b".to_vec(), string(b"1"), None);
+        store.set(b"b".to_vec(), string(b"2"), None);
+        store.set_keeping_deadline(b"c".to_vec(), string(b"1"), now);
+        store
+            .update_list(b"d".to_vec(), now, |list| {
+                list.push(End::Right, b"x".to_vec());
+                Update::Changed(())
+            })
+            .unwrap();
+        assert!(in_order(&store));
+        assert_eq!(store.order.len(), 4);
+
+        store.remove(b"c", now);
+        store
+            .update_list(b"d".to_vec(), now, |list| {
+                Update::Changed(list.pop(End::Left))
+            })
+            .unwrap();
+        store.remove_expired(now + Duration::from_secs(10));
+        assert!(in_order(&store));
+        assert_eq!(store.order.len(), 1);
+
+        store.clear();
+        assert!(store.order.is_empty());
     }
 
     #[test]

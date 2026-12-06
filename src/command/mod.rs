@@ -168,7 +168,8 @@ commands! {
         hdel::HDel,
         hincrby::HIncrBy,
         keys::Keys,
-        key_type::Type;
+        key_type::Type,
+        scan::Scan;
     blocking:
         blpop::BLPop,
         brpop::BRPop,
