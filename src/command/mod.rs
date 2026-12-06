@@ -12,6 +12,7 @@ use crate::{
 pub(crate) use blpop::time_out_waiters;
 pub(crate) use transaction::{Control, Queued, exec};
 
+mod glob;
 mod transaction;
 
 /// What running a command leads to.
@@ -165,7 +166,8 @@ commands! {
         hget::HGet,
         hgetall::HGetAll,
         hdel::HDel,
-        hincrby::HIncrBy;
+        hincrby::HIncrBy,
+        keys::Keys;
     blocking:
         blpop::BLPop,
         brpop::BRPop,

@@ -310,6 +310,15 @@ impl Store {
         self.contains(key, now) && self.remove_entry(key).is_some()
     }
 
+    /// Every key that has not expired, in no particular order. Expired keys are skipped but
+    /// not removed, so this only reads.
+    pub(crate) fn keys(&self, now: Instant) -> impl Iterator<Item = &[u8]> {
+        self.entries
+            .iter()
+            .filter(move |(_, entry)| !entry.deadline.is_some_and(|d| d.is_passed(now)))
+            .map(|(key, _)| key.as_slice())
+    }
+
     /// Number of keys, counting expired ones not removed yet. Real Redis counts them too.
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
