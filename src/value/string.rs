@@ -23,31 +23,6 @@ impl Str {
     pub(crate) fn to_integer(&self) -> Option<Integer> {
         Integer::parse(&self.0)
     }
-
-    /// Length in bytes.
-    // `expect`, not `allow`: once a command calls this, the compiler reports the attribute
-    // as no longer needed. Tests do call it, hence `not(test)`.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "every value type answers its size; no command asks a string yet"
-        )
-    )]
-    pub(crate) fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "every value type answers its size; no command asks a string yet"
-        )
-    )]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
 }
 
 #[cfg(test)]
@@ -70,13 +45,5 @@ mod tests {
         for bytes in [&b"abc"[..], b"05", b""] {
             assert_eq!(Str::new(bytes.to_vec()).to_integer(), None);
         }
-    }
-
-    #[test]
-    fn len_counts_bytes() {
-        let string = Str::new("\u{d55c}\u{ae00}".into());
-        assert_eq!(string.len(), 6);
-        assert!(!string.is_empty());
-        assert!(Str::new(Vec::new()).is_empty());
     }
 }
