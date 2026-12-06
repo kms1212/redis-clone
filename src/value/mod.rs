@@ -1,8 +1,10 @@
 //! What a key can hold: one Rust type per Redis value type, each in its own file.
 
+mod hash;
 mod list;
 mod string;
 
+pub(crate) use hash::Hash;
 pub(crate) use list::{End, List};
 pub(crate) use string::Str;
 
@@ -11,6 +13,7 @@ pub(crate) use string::Str;
 pub(crate) enum Value {
     Str(Str),
     List(List),
+    Hash(Hash),
 }
 
 /// A command asked for one Redis type and the key holds another.
@@ -38,21 +41,35 @@ impl Value {
     pub(crate) fn as_str(&self) -> Result<&Str, WrongType> {
         match self {
             Self::Str(string) => Ok(string),
-            Self::List(_) => Err(WrongType),
+            Self::List(_) | Self::Hash(_) => Err(WrongType),
         }
     }
 
     pub(crate) fn as_list(&self) -> Result<&List, WrongType> {
         match self {
             Self::List(list) => Ok(list),
-            Self::Str(_) => Err(WrongType),
+            Self::Str(_) | Self::Hash(_) => Err(WrongType),
         }
     }
 
     pub(crate) fn as_list_mut(&mut self) -> Result<&mut List, WrongType> {
         match self {
             Self::List(list) => Ok(list),
-            Self::Str(_) => Err(WrongType),
+            Self::Str(_) | Self::Hash(_) => Err(WrongType),
+        }
+    }
+
+    pub(crate) fn as_hash(&self) -> Result<&Hash, WrongType> {
+        match self {
+            Self::Hash(hash) => Ok(hash),
+            Self::Str(_) | Self::List(_) => Err(WrongType),
+        }
+    }
+
+    pub(crate) fn as_hash_mut(&mut self) -> Result<&mut Hash, WrongType> {
+        match self {
+            Self::Hash(hash) => Ok(hash),
+            Self::Str(_) | Self::List(_) => Err(WrongType),
         }
     }
 }

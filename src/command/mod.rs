@@ -129,7 +129,12 @@ commands! {
         llen::LLen,
         lpop::LPop,
         rpop::RPop,
-        lrange::LRange;
+        lrange::LRange,
+        hset::HSet,
+        hget::HGet,
+        hgetall::HGetAll,
+        hdel::HDel,
+        hincrby::HIncrBy;
     blocking:
         blpop::BLPop,
         brpop::BRPop,

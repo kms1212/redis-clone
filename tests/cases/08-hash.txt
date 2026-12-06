@@ -1,0 +1,99 @@
+# 세션 8: Hash — HSET / HGET / HGETALL / HDEL / HINCRBY
+
+# HSET의 응답은 새로 생긴 필드 수. 작은 hash는 HGETALL이 넣은 순서대로 보여 줌
+HSET h b 1 a 2 c 3
+HGETALL h
+# 이미 있는 필드는 값만 바뀌고 자리를 지킴. 한 명령에 같은 필드가 두 번이면 한 번만 셈
+HSET h a 9 d 4
+HSET h e 5 e 6
+HGETALL h
+HGET h a
+HGET h e
+HGET h nofield
+HGET nokey f
+
+# 지웠다 다시 넣으면 맨 뒤로 감
+HDEL h b
+HSET h b 5
+HGETALL h
+
+# HDEL의 응답은 실제로 있던 필드 수. 같은 필드를 두 번 써도 두 번째는 이미 없음
+HDEL h zz e e
+HDEL h nofield
+HDEL nokey f
+HGETALL h
+
+# 없는 키는 빈 hash: 읽기만 해서는 키가 생기지 않음
+HGETALL nokey
+EXISTS nokey
+
+# 마지막 필드를 지우면 키가 사라지고, TTL도 함께 사라짐
+HSET t f v
+EXPIRE t 100
+HSET t g w
+TTL t
+HDEL t f g
+EXISTS t
+HSET t f v
+TTL t
+
+# HINCRBY: 없는 키·필드는 0에서 시작
+HINCRBY n f 5
+HINCRBY n f -8
+HGET n f
+HINCRBY n g 0
+HGETALL n
+# 저장된 값이 정수가 아니면 문구가 다름. 증가량이 정수가 아니면 INCRBY와 같은 문구
+HSET n s abc
+HINCRBY n s 1
+HSET n s 05
+HINCRBY n s 1
+HINCRBY n f x
+HINCRBY n f 1.5
+HINCRBY nokey f x
+EXISTS nokey
+# 64비트를 넘으면 거부하고 값은 그대로
+HSET n big 9223372036854775807
+HINCRBY n big 1
+HINCRBY n f -9223372036854775808
+HGET n big
+HGET n f
+
+# 다른 타입의 키
+SET s v
+HSET s f v
+HGET s f
+HGETALL s
+HDEL s f
+HINCRBY s f 1
+# 증가량 검사가 타입 검사보다 먼저
+HINCRBY s f x
+GET s
+GET h
+LPUSH h x
+INCR h
+LRANGE h 0 -1
+
+# 인자 개수
+HSET
+HSET h
+HSET h f
+HSET h f v g
+HGET
+HGET h
+HGET h f g
+HGETALL
+HGETALL h h
+HDEL
+HDEL h
+HINCRBY h f
+HINCRBY h f 1 2
+
+# 큰 hash(필드 513개 이상, 또는 필드·값이 64바이트 초과)는 진짜 Redis끼리도 HGETALL 순서가
+# 다르므로 HGET으로만 확인함
+HSET long f 0123456789012345678901234567890123456789012345678901234567890123456789
+HSET long g 1
+HGET long f
+HGET long g
+HDEL long f g
+EXISTS long

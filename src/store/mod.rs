@@ -10,7 +10,7 @@ pub(crate) use deadline::{Deadline, TimeUnit};
 use waiters::Waiters;
 pub(crate) use waiters::{Responder, Wait};
 
-use crate::value::{Collection, End, List, Value, WrongType};
+use crate::value::{Collection, End, Hash, List, Value, WrongType};
 
 /// What is stored under one key.
 struct Entry {
@@ -109,7 +109,20 @@ impl Store {
         Ok(result)
     }
 
+    /// Runs `update` on the hash under `key` and returns what it returns. This is the only
+    /// way to change a hash. It follows the rules of `update_collection`.
+    pub(crate) fn update_hash<R>(
+        &mut self,
+        key: Vec<u8>,
+        now: Instant,
+        update: impl FnOnce(&mut Hash) -> R,
+    ) -> Result<R, WrongType> {
+        self.update_collection(key, now, update)
+    }
+
     /// Runs `update` on the collection (list, hash) under `key` and returns what it returns.
+    /// Private, so a list cannot be changed here and skip what `update_list` adds.
+    ///
     /// Every change to a collection goes through here, so these rules hold for every command:
     /// - a missing or expired key starts as an empty collection, without a deadline;
     /// - a collection left empty is removed. An empty one never stays in the store.
