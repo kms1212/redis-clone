@@ -167,7 +167,8 @@ commands! {
         hgetall::HGetAll,
         hdel::HDel,
         hincrby::HIncrBy,
-        keys::Keys;
+        keys::Keys,
+        key_type::Type;
     blocking:
         blpop::BLPop,
         brpop::BRPop,

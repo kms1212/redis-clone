@@ -38,6 +38,15 @@ pub(crate) trait Collection: Default {
 /// Every variant is listed in every `match`, with no `_` arm: adding a Redis type stops
 /// compiling here until each method says what to do with it.
 impl Value {
+    /// The name TYPE replies with.
+    pub(crate) fn type_name(&self) -> &'static str {
+        match self {
+            Self::Str(_) => "string",
+            Self::List(_) => "list",
+            Self::Hash(_) => "hash",
+        }
+    }
+
     pub(crate) fn as_str(&self) -> Result<&Str, WrongType> {
         match self {
             Self::Str(string) => Ok(string),
