@@ -1,6 +1,9 @@
 use std::time::Instant;
 
-use super::{CommandSpec, ParseError, arity_error, keys::matches_all_or, not_integer_reply};
+use super::{
+    CommandSpec, ParseError, arity_error, keys::matches_all_or, not_integer_reply,
+    syntax_error_reply,
+};
 use crate::{integer::Integer, reply::Reply, store::Store};
 
 /// How many keys one SCAN looks at without COUNT, as in real Redis.
@@ -25,7 +28,6 @@ impl CommandSpec for Scan {
         // Checked before the options, as in real Redis.
         let cursor = parse_cursor(&cursor)
             .ok_or_else(|| Reply::Error(b"ERR invalid cursor".to_vec()))?;
-        let syntax_error = || Reply::Error(b"ERR syntax error".to_vec());
         let mut scan = Self {
             cursor,
             pattern: None,
@@ -33,18 +35,18 @@ impl CommandSpec for Scan {
         };
         // Left to right; an option given twice keeps its last value.
         while let Some(option) = args.next() {
-            let value = args.next().ok_or_else(syntax_error)?;
+            let value = args.next().ok_or_else(syntax_error_reply)?;
             if option.eq_ignore_ascii_case(b"COUNT") {
                 let count = Integer::parse(&value).ok_or_else(not_integer_reply)?.get();
                 // Fails for 0 and below, and only those: an i64 above 0 fits a 64-bit usize.
                 scan.count = usize::try_from(count)
                     .ok()
                     .filter(|&count| count > 0)
-                    .ok_or_else(syntax_error)?;
+                    .ok_or_else(syntax_error_reply)?;
             } else if option.eq_ignore_ascii_case(b"MATCH") {
                 scan.pattern = Some(value);
             } else {
-                return Err(syntax_error().into());
+                return Err(syntax_error_reply().into());
             }
         }
         Ok(scan)

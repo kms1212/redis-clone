@@ -239,6 +239,11 @@ fn not_integer_reply() -> Reply {
     Reply::Error(b"ERR value is not an integer or out of range".to_vec())
 }
 
+/// For options that are unknown, repeated in a way the command forbids, or missing a value.
+fn syntax_error_reply() -> Reply {
+    Reply::Error(b"ERR syntax error".to_vec())
+}
+
 /// For an increment whose result does not fit in 64 bits.
 fn overflow_reply() -> Reply {
     Reply::Error(b"ERR increment or decrement would overflow".to_vec())

@@ -1,6 +1,9 @@
 use std::time::Instant;
 
-use super::{CommandSpec, ParseError, arity_error, invalid_expire_reply, not_integer_reply};
+use super::{
+    CommandSpec, ParseError, arity_error, invalid_expire_reply, not_integer_reply,
+    syntax_error_reply,
+};
 use crate::{
     integer::Integer,
     reply::Reply,
@@ -36,7 +39,6 @@ impl CommandSpec for Set {
             return Err(arity_error(Self::NAME));
         };
 
-        let syntax_error = || Reply::Error(b"ERR syntax error".to_vec());
         let mut condition = None;
         // The amount stays unparsed until every option has been read: real Redis reports a
         // syntax error before a bad number (`SET k v EX abc PX 1` is a syntax error).
@@ -56,12 +58,12 @@ impl CommandSpec for Set {
             } else if is(b"PX") {
                 TimeUnit::Milliseconds
             } else {
-                return Err(ParseError::Invalid(syntax_error()));
+                return Err(ParseError::Invalid(syntax_error_reply()));
             };
             if expiry.as_ref().is_some_and(|(other, _)| *other != unit) {
-                return Err(ParseError::Invalid(syntax_error()));
+                return Err(ParseError::Invalid(syntax_error_reply()));
             }
-            let amount = args.next().ok_or_else(syntax_error)?;
+            let amount = args.next().ok_or_else(syntax_error_reply)?;
             expiry = Some((unit, amount));
         }
 

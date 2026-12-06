@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{CommandSpec, ParseError};
+use super::{CommandSpec, ParseError, syntax_error_reply};
 use crate::{reply::Reply, store::Store};
 
 /// `FLUSHALL`. The ASYNC / SYNC options are not implemented: any argument is a syntax error.
@@ -11,7 +11,7 @@ impl CommandSpec for FlushAll {
 
     fn parse(args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         if !args.is_empty() {
-            return Err(ParseError::Invalid(Reply::Error(b"ERR syntax error".to_vec())));
+            return Err(ParseError::Invalid(syntax_error_reply()));
         }
         Ok(Self)
     }
