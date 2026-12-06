@@ -1,5 +1,6 @@
 mod deadline;
 mod waiters;
+mod watchers;
 
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
@@ -9,6 +10,8 @@ use std::{
 pub(crate) use deadline::{Deadline, TimeUnit};
 use waiters::Waiters;
 pub(crate) use waiters::{Responder, Wait};
+pub(crate) use watchers::ClientId;
+use watchers::Watchers;
 
 use crate::value::{Collection, End, Hash, List, Value, WrongType};
 
@@ -51,6 +54,10 @@ struct Entry {
 ///
 /// A key whose deadline has passed is treated as missing by every method that takes `now`,
 /// and is removed on the spot (lazy expiry).
+///
+/// Every write that changes a key breaks the watch of the clients watching it (WATCH), so
+/// their EXEC is refused. A removal is a write too, an expired key's included. A write
+/// that changes nothing (DEL of a missing key, HDEL of a missing field) is not.
 #[derive(Default)]
 pub(crate) struct Store {
     entries: HashMap<Vec<u8>, Entry>,
@@ -64,6 +71,9 @@ pub(crate) struct Store {
     /// Keys that got a list while someone waited on them, oldest first, not yet served.
     /// `update_list` adds to it, so no command that creates a list can forget to.
     ready_keys: VecDeque<Vec<u8>>,
+    /// Who watches which keys. Here for the same reason as `waiters`: every write passes
+    /// through this type.
+    watchers: Watchers,
 }
 
 impl Store {
@@ -83,6 +93,7 @@ impl Store {
     /// Replaces whatever was stored under `key`, including its old deadline.
     pub(crate) fn set(&mut self, key: Vec<u8>, value: Value, deadline: Option<Deadline>) {
         self.remove_entry(&key);
+        self.watchers.touch(&key);
         if let Some(deadline) = deadline {
             // The index needs a copy of its own: each collection owns the keys it holds.
             self.deadlines.insert((deadline, key.clone()));
@@ -93,6 +104,7 @@ impl Store {
     /// Replaces the value of a live key but keeps its deadline, unlike `set`. A missing or
     /// expired key is created without a deadline. This is how INCRBY writes its result.
     pub(crate) fn set_keeping_deadline(&mut self, key: Vec<u8>, value: Value, now: Instant) {
+        self.watchers.touch(&key);
         // `contains` also removes an expired key, so its old deadline cannot carry over.
         if self.contains(&key, now) {
             if let Some(entry) = self.entries.get_mut(&key) {
@@ -169,7 +181,10 @@ impl Store {
     ) -> Result<R, WrongType> {
         let Some(entry) = self.live_entry(&key, now) else {
             let mut collection = C::default();
-            let (result, _) = update(&mut collection).into_parts();
+            let (result, changed) = update(&mut collection).into_parts();
+            if changed {
+                self.watchers.touch(&key);
+            }
             if !collection.is_empty() {
                 let entry = Entry {
                     value: collection.into_value(),
@@ -180,10 +195,13 @@ impl Store {
             return Ok(result);
         };
         let collection = C::from_value_mut(&mut entry.value)?;
-        let (result, _) = update(collection).into_parts();
+        let (result, changed) = update(collection).into_parts();
         // `collection` borrows from `self`; it is last used here, so `self` is free below.
         if collection.is_empty() {
             self.remove_entry(&key);
+        }
+        if changed {
+            self.watchers.touch(&key);
         }
         Ok(result)
     }
@@ -234,6 +252,10 @@ impl Store {
         now: Instant,
     ) -> Option<Option<Deadline>> {
         let previous = self.deadline(key, now)?;
+        // Every case writes, except making a key without a deadline permanent (PERSIST).
+        if previous.is_some() || deadline.is_some() {
+            self.watchers.touch(key);
+        }
         if deadline.is_some_and(|deadline| deadline.is_passed(now)) {
             self.remove_entry(key);
             return Some(previous);
@@ -252,6 +274,37 @@ impl Store {
         Some(previous)
     }
 
+    /// Gives a new connection the id it watches keys under.
+    pub(crate) fn new_client(&mut self) -> ClientId {
+        self.watchers.new_client()
+    }
+
+    /// Makes `client`'s EXEC fail if any of `keys` is written before it.
+    pub(crate) fn watch(&mut self, client: ClientId, keys: Vec<Vec<u8>>, now: Instant) {
+        for key in keys {
+            // Removes the key first if it has expired. Watching it after that is like
+            // watching a missing key, so the removal must not count against this watch.
+            self.contains(&key, now);
+            self.watchers.watch(client, key);
+        }
+    }
+
+    /// Whether a key `client` watches was written since it started watching.
+    pub(crate) fn watch_broken(&mut self, client: ClientId, now: Instant) -> bool {
+        // A key that expired while watched breaks the watch too, as in real Redis, even if
+        // nothing has removed it yet. Looking it up removes it, and the removal is a write.
+        // A copy of the keys: looking them up needs `self` mutably.
+        for key in self.watchers.keys_of(client) {
+            self.contains(&key, now);
+        }
+        self.watchers.is_broken(client)
+    }
+
+    /// Forgets every key `client` watches.
+    pub(crate) fn unwatch(&mut self, client: ClientId) {
+        self.watchers.unwatch(client);
+    }
+
     /// Returns whether the key was there. An expired key was not.
     pub(crate) fn remove(&mut self, key: &[u8], now: Instant) -> bool {
         self.contains(key, now) && self.remove_entry(key).is_some()
@@ -263,6 +316,8 @@ impl Store {
     }
 
     pub(crate) fn clear(&mut self) {
+        let entries = &self.entries;
+        self.watchers.touch_all(|key| entries.contains_key(key));
         self.entries.clear();
         self.deadlines.clear();
     }
@@ -277,6 +332,7 @@ impl Store {
         {
             if let Some((_, key)) = self.deadlines.pop_first() {
                 self.entries.remove(&key);
+                self.watchers.touch(&key);
             }
         }
     }
@@ -299,6 +355,7 @@ impl Store {
     fn remove_entry(&mut self, key: &[u8]) -> Option<Entry> {
         // remove_entry hands back the stored key, so the index lookup needs no new copy.
         let (key, entry) = self.entries.remove_entry(key)?;
+        self.watchers.touch(&key);
         if let Some(deadline) = entry.deadline {
             self.deadlines.remove(&(deadline, key));
         }

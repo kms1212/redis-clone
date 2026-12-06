@@ -89,8 +89,8 @@ fn served(key: Vec<u8>, element: Vec<u8>) -> Reply {
 
 /// Hands elements to the clients waiting on keys that got a list, each key's longest-waiting
 /// client first, one element each, until the list or the waiters run out. Runs after every
-/// command, as in real Redis, so a command's own reply (say, RPUSH's new length) is from
-/// before the waiters took their elements.
+/// command (after a whole EXEC, not each command in it), as in real Redis, so a command's
+/// own reply (say, RPUSH's new length) is from before the waiters took their elements.
 pub(super) fn serve_waiters(store: &mut Store, now: Instant) {
     while let Some(key) = store.take_ready_key() {
         while let Some(end) = store.next_waiter_end(&key) {

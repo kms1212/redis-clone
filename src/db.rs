@@ -7,10 +7,10 @@ use tokio::{
 };
 
 use crate::{
-    command::{Command, Outcome, time_out_waiters},
+    command::{Command, Outcome, Queued, exec, time_out_waiters},
     error::Error,
     reply::Reply,
-    store::{Deadline, Store},
+    store::{ClientId, Deadline, Store},
 };
 
 /// How many requests may wait for the store before senders have to wait too. Each connection
@@ -38,10 +38,14 @@ pub(crate) struct Db {
     requests: mpsc::Sender<Request>,
 }
 
-/// One command on its way to the store, and where its reply goes back.
-struct Request {
-    command: Command,
-    respond: oneshot::Sender<Reply>,
+/// Something for the store to do, and where the answer goes back.
+enum Request {
+    /// A new connection asks for the id it will watch keys under.
+    Connect(oneshot::Sender<ClientId>),
+    Execute(Command, oneshot::Sender<Reply>),
+    Watch(ClientId, Vec<Vec<u8>>, oneshot::Sender<()>),
+    Exec(ClientId, Vec<Queued>, oneshot::Sender<Reply>),
+    Unwatch(ClientId, oneshot::Sender<()>),
 }
 
 impl Db {
@@ -52,14 +56,70 @@ impl Db {
         Self { requests }
     }
 
+    pub(crate) async fn connect(&self) -> Result<ClientId, Error> {
+        self.ask(Request::Connect).await
+    }
+
     /// Runs `command` against the store and waits for its reply.
     pub(crate) async fn execute(&self, command: Command) -> Result<Reply, Error> {
-        let (respond, reply) = oneshot::channel();
+        self.ask(|respond| Request::Execute(command, respond)).await
+    }
+
+    pub(crate) async fn watch(&self, client: ClientId, keys: Vec<Vec<u8>>) -> Result<(), Error> {
+        self.ask(|respond| Request::Watch(client, keys, respond))
+            .await
+    }
+
+    /// Runs a transaction's commands; see `command::exec`.
+    pub(crate) async fn exec(&self, client: ClientId, queued: Vec<Queued>) -> Result<Reply, Error> {
+        self.ask(|respond| Request::Exec(client, queued, respond))
+            .await
+    }
+
+    pub(crate) async fn unwatch(&self, client: ClientId) -> Result<(), Error> {
+        self.ask(|respond| Request::Unwatch(client, respond)).await
+    }
+
+    /// Sends the request that `request` builds around a reply channel, and waits for the
+    /// answer. `T` is the answer's type, which differs between requests.
+    async fn ask<T>(
+        &self,
+        request: impl FnOnce(oneshot::Sender<T>) -> Request,
+    ) -> Result<T, Error> {
+        let (respond, answer) = oneshot::channel();
         self.requests
-            .send(Request { command, respond })
+            .send(request(respond))
             .await
             .map_err(|_| Error::DbStopped)?;
-        reply.await.map_err(|_| Error::DbStopped)
+        answer.await.map_err(|_| Error::DbStopped)
+    }
+}
+
+/// Does what `request` asks. Sending the answer fails only if the connection is already
+/// gone; then nobody is left to tell, so those failures are ignored.
+fn handle(store: &mut Store, request: Request, now: Instant) {
+    match request {
+        Request::Connect(respond) => {
+            let _ = respond.send(store.new_client());
+        }
+        Request::Execute(command, respond) => match command.execute(store, now) {
+            Outcome::Reply(reply) => {
+                let _ = respond.send(reply);
+            }
+            // The reply channel goes to the store, which answers later.
+            Outcome::Wait(wait) => store.wait(wait, respond),
+        },
+        Request::Watch(client, keys, respond) => {
+            store.watch(client, keys, now);
+            let _ = respond.send(());
+        }
+        Request::Exec(client, queued, respond) => {
+            let _ = respond.send(exec(store, client, queued, now));
+        }
+        Request::Unwatch(client, respond) => {
+            store.unwatch(client);
+            let _ = respond.send(());
+        }
     }
 }
 
@@ -76,17 +136,10 @@ async fn run(mut requests: mpsc::Receiver<Request>) {
         select! {
             request = requests.recv() => {
                 // `None`: every handle is gone, so no command can ever arrive again.
-                let Some(Request { command, respond }) = request else {
+                let Some(request) = request else {
                     return;
                 };
-                match command.execute(&mut store, Instant::now()) {
-                    // Fails only if the connection is already gone; nobody is left to tell.
-                    Outcome::Reply(reply) => {
-                        let _ = respond.send(reply);
-                    }
-                    // The reply channel goes to the store, which answers later.
-                    Outcome::Wait(wait) => store.wait(wait, respond),
-                }
+                handle(&mut store, request, Instant::now());
             }
             _ = expiry.tick() => {
                 // Removes expired keys that nobody reads, which lazy expiry alone would keep

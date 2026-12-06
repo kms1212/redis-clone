@@ -6,7 +6,7 @@ use tokio::{
 };
 
 use crate::{
-    command::Command,
+    client::Client,
     db::Db,
     error::Error,
     resp::{Limits, read_array_len, read_bulk},
@@ -21,7 +21,10 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mut reader = BufReader::new(stream);
-    let result = serve(&mut reader, limits, &db).await;
+    let mut client = Client::connect(&db).await?;
+    let result = serve(&mut reader, limits, &db, &mut client).await;
+    // However the connection ended, the store must not keep its watched keys.
+    client.disconnect(&db).await?;
     if let Err(Error::Protocol(error)) = &result {
         // Like real Redis: tell the client what was wrong, then close the connection.
         reader.get_mut().write_all(&error.reply().encode()).await?;
@@ -30,7 +33,12 @@ where
 }
 
 /// Reads and answers commands until the client disconnects or sends something malformed.
-async fn serve<S>(reader: &mut BufReader<S>, limits: Limits, db: &Db) -> Result<(), Error>
+async fn serve<S>(
+    reader: &mut BufReader<S>,
+    limits: Limits,
+    db: &Db,
+    client: &mut Client,
+) -> Result<(), Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -47,20 +55,17 @@ where
             args.push(read_bulk(reader, limits).await?);
         }
 
-        let reply = match Command::parse(&name, args) {
-            Ok(command) => select! {
-                // Checked first when both are ready: a reply that has arrived is sent.
-                biased;
-                reply = db.execute(command) => reply?,
-                // Leaving here drops the wait for the reply. A blocked client (BLPOP) that
-                // disconnects is then never handed an element: the store sees the reply
-                // channel closed and keeps the element for the next client.
-                gone = client_gone(reader) => {
-                    gone?;
-                    return Ok(());
-                }
-            },
-            Err(error) => error.into_reply(),
+        let reply = select! {
+            // Checked first when both are ready: a reply that has arrived is sent.
+            biased;
+            reply = client.handle(db, &name, args) => reply?,
+            // Leaving here drops the wait for the reply. A blocked client (BLPOP) that
+            // disconnects is then never handed an element: the store sees the reply
+            // channel closed and keeps the element for the next client.
+            gone = client_gone(reader) => {
+                gone?;
+                return Ok(());
+            }
         };
         reader.get_mut().write_all(&reply.encode()).await?;
     }
@@ -215,6 +220,67 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(read_reply(&mut client, 5).await, b"*-1\r\n");
+    }
+
+    /// Sends `command` (space-separated words) and checks the reply's exact bytes.
+    async fn round_trip(client: &mut DuplexStream, command: &str, expected: &[u8]) {
+        let words: Vec<&str> = command.split(' ').collect();
+        let mut frame = format!("*{}\r\n", words.len()).into_bytes();
+        for word in words {
+            frame.extend(format!("${}\r\n{word}\r\n", word.len()).into_bytes());
+        }
+        client.write_all(&frame).await.unwrap();
+        assert_eq!(
+            read_reply(client, expected.len()).await,
+            expected,
+            "{command}"
+        );
+    }
+
+    #[tokio::test]
+    async fn exec_is_refused_when_another_connection_wrote_a_watched_key() {
+        let db = Db::start();
+        let mut watcher = connect_to(db.clone());
+        let mut writer = connect_to(db);
+
+        round_trip(&mut watcher, "SET k 1", b"+OK\r\n").await;
+        round_trip(&mut watcher, "WATCH k", b"+OK\r\n").await;
+        round_trip(&mut writer, "SET k 2", b"+OK\r\n").await;
+        round_trip(&mut watcher, "MULTI", b"+OK\r\n").await;
+        round_trip(&mut watcher, "SET k 3", b"+QUEUED\r\n").await;
+        round_trip(&mut watcher, "EXEC", b"*-1\r\n").await;
+        round_trip(&mut watcher, "GET k", b"$1\r\n2\r\n").await;
+
+        // EXEC forgot the watch, so the same transaction now runs.
+        round_trip(&mut watcher, "WATCH k", b"+OK\r\n").await;
+        round_trip(&mut watcher, "MULTI", b"+OK\r\n").await;
+        round_trip(&mut watcher, "SET k 3", b"+QUEUED\r\n").await;
+        round_trip(&mut watcher, "EXEC", b"*1\r\n+OK\r\n").await;
+    }
+
+    #[tokio::test]
+    async fn a_client_blocked_elsewhere_is_served_after_the_whole_transaction() {
+        let db = Db::start();
+        let mut waiter = connect_to(db.clone());
+        let mut client = connect_to(db);
+
+        waiter
+            .write_all(b"*3\r\n$5\r\nBLPOP\r\n$1\r\nq\r\n$1\r\n0\r\n")
+            .await
+            .unwrap();
+        // Nothing outside the server shows when the BLPOP has started waiting. If EXEC
+        // came first, BLPOP would not wait and the test would check nothing.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        round_trip(&mut client, "MULTI", b"+OK\r\n").await;
+        round_trip(&mut client, "RPUSH q 1 2", b"+QUEUED\r\n").await;
+        round_trip(&mut client, "LLEN q", b"+QUEUED\r\n").await;
+        // LLEN still sees both elements: the waiter took one only after EXEC was done.
+        round_trip(&mut client, "EXEC", b"*2\r\n:2\r\n:2\r\n").await;
+        assert_eq!(
+            read_reply(&mut waiter, 18).await,
+            b"*2\r\n$1\r\nq\r\n$1\r\n1\r\n"
+        );
     }
 
     #[tokio::test]

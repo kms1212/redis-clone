@@ -10,6 +10,9 @@ use crate::{
 };
 
 pub(crate) use blpop::time_out_waiters;
+pub(crate) use transaction::{Control, Queued, exec};
+
+mod transaction;
 
 /// What running a command leads to.
 pub(crate) enum Outcome {
@@ -118,14 +121,13 @@ macro_rules! commands {
         });
 
         impl Command {
-            pub(crate) fn execute(self, store: &mut Store, now: Instant) -> Outcome {
+            /// Runs the command alone. Clients waiting on a key it gave a list are not
+            /// served yet: see `execute`.
+            fn run(self, store: &mut Store, now: Instant) -> Outcome {
                 let result = match self {
                     $(Self::$command(command) => command.execute(store, now).map(Outcome::Reply),)+
                     $(Self::$blocking(command) => command.execute(store, now),)+
                 };
-                // Clients waiting on a key that this command gave a list take their elements
-                // now that it is done.
-                blpop::serve_waiters(store, now);
                 // Success or failure, an error reply is still a reply.
                 match result {
                     Ok(outcome) => outcome,
@@ -170,6 +172,14 @@ commands! {
 }
 
 impl Command {
+    pub(crate) fn execute(self, store: &mut Store, now: Instant) -> Outcome {
+        let outcome = self.run(store, now);
+        // Clients waiting on a key that this command gave a list take their elements now
+        // that it is done. EXEC does this once, after all of its commands (`transaction`).
+        blpop::serve_waiters(store, now);
+        outcome
+    }
+
     pub(crate) fn parse(name: &[u8], args: Vec<Vec<u8>>) -> Result<Self, ParseError> {
         let mut buffer = [0; MAX_NAME_LEN];
         match uppercase(name, &mut buffer).and_then(|key| COMMANDS.get(key)) {
