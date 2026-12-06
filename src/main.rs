@@ -3,6 +3,7 @@ mod command;
 mod connection;
 mod db;
 mod error;
+mod float;
 mod integer;
 mod reply;
 mod resp;
